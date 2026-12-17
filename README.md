@@ -21,7 +21,8 @@
   UserDefaults suite，协议签名 JS 与品牌资产从插件 framework 读取，
   版本号读 framework Info.plist。
 - **更新源**：应用内更新禁用上游通道，改由 Gnoix 检查；
-  关于页保留上游出处链接与 GPL-3.0-only 许可。
+  「关于软件」入口与页面已去掉；上游出处与 GPL-3.0-only 许可
+  见本 README 与随包 Licenses。
 
 ## 结构
 
@@ -30,7 +31,7 @@
 
 1. `patches/Hongguo/PluginPaths.patch` — 路径/偏好/资源隔离 + 插件桥
 2. `patches/Hongguo/BottomNav.patch` — 小房子底栏
-3. `patches/Hongguo/UpdateSource.patch` — 更新源与关于页
+3. `patches/Hongguo/UpdateSource.patch` — 更新源禁用 + 去掉关于软件
 
 构建走 GitHub Actions（macOS runner，Xcode 27.2）：
 checkout 上游固定 commit → apply 三段补丁 → XcodeGen 生成工程 →
