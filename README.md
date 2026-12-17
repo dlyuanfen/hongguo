@@ -1,6 +1,6 @@
 # 红果 Gnoix 插件
 
-红果短剧的 Gnoix 插件版，当前版本 **1.0.2**，基于上游
+红果短剧的 Gnoix 插件版，当前版本 **1.0.3**，基于上游
 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) v0.2.2
 （commit `cde7acb`，红果独立版，GPL-3.0-only）。
 
@@ -32,6 +32,7 @@
 1. `patches/Hongguo/PluginPaths.patch` — 路径/偏好/资源隔离 + 插件桥
 2. `patches/Hongguo/BottomNav.patch` — 小房子底栏
 3. `patches/Hongguo/UpdateSource.patch` — 更新源禁用 + 去掉关于软件
+   + 编译修复 + 播放线路（自动换线/备用域名导入/诊断）
 
 构建走 GitHub Actions（macOS runner，Xcode 27.2）：
 checkout 上游固定 commit → apply 三段补丁 → XcodeGen 生成工程 →
