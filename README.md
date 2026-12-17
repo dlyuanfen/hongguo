@@ -1,6 +1,6 @@
 # 红果 Gnoix 插件
 
-红果短剧的 Gnoix 插件版，当前版本 **1.0.0**，基于上游
+红果短剧的 Gnoix 插件版，当前版本 **1.0.1**，基于上游
 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) v0.2.2
 （commit `cde7acb`，红果独立版，GPL-3.0-only）。
 

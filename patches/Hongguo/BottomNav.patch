@@ -1,23 +1,129 @@
 diff --git a/Sources/App/HongguoApp.swift b/Sources/App/HongguoApp.swift
-index 0dfedac..04e7855 100644
+index 0dfedac..9e74f18 100644
 --- a/Sources/App/HongguoApp.swift
 +++ b/Sources/App/HongguoApp.swift
-@@ -75,8 +75,8 @@ private struct RootTabView: View {
+@@ -15,13 +15,19 @@ struct RootView: View {
+     @State private var pendingTheme = AppTheme.immersive
+ 
+     var body: some View {
++        // 播放页 cover 与错误 alert 挂在 RootTabView 上，与欢迎 sheet 分开
++        // 呈现层级：插件宿主内同一视图叠多个 presentation 时，欢迎 sheet
++        // 若在窗口就绪前触发被丢弃，状态残留会连带吞掉 cover/alert。
+         RootTabView(selection: model.tabSelection)
+-        .fullScreenCover(item: $model.playback) { request in PlayerScreen(request: request, model: model).environmentObject(library) }
+         .overlay { openingOverlay }
+-        .alert("暂时无法播放", isPresented: openErrorVisible) { Button("好") { model.openError = nil } } message: { Text(model.openError ?? "") }
+         .sheet(isPresented: $welcomeVisible, onDismiss: { hasChosenTheme = true }) { themeWelcome }
+         .onChange(of: model.windowStyle) { _ in model.applyWindowStyle() }
+-        .onAppear { model.startAppearanceTracking(); if !hasChosenTheme { pendingTheme = model.theme; welcomeVisible = true } }
++        .onAppear { model.startAppearanceTracking() }
++        .task {
++            // 等宿主窗口就绪再弹欢迎 sheet，避免首帧呈现被丢弃。
++            try? await Task.sleep(nanoseconds: 800_000_000)
++            if !hasChosenTheme && model.playback == nil { pendingTheme = model.theme; welcomeVisible = true }
++        }
+         .onChange(of: systemScheme) { _ in model.refreshSystemAppearance() }
+         .onChange(of: scenePhase) { phase in
+             if phase != .active { model.recommendationPreloads.clear(); library.flush() }
+@@ -37,7 +43,6 @@ struct RootView: View {
+     @ViewBuilder private var openingOverlay: some View {
+         if model.openingDramaID != nil { ZStack { Color.black.opacity(0.12).ignoresSafeArea(); ProgressView("正在获取选集…").padding(23).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19)) } }
+     }
+-    private var openErrorVisible: Binding<Bool> { Binding(get: { model.openError != nil }, set: { if !$0 { model.openError = nil } }) }
+     private var updatePromptDeferred: Bool { welcomeVisible || model.playback != nil }
+ 
+     private var themeWelcome: some View {
+@@ -49,39 +54,43 @@ struct RootView: View {
+ 
+ private struct RootTabView: View {
+     @EnvironmentObject private var model: AppModel
++    @EnvironmentObject private var library: LibraryStore
+     @ObservedObject var selection: TabSelection
++    /// 已访问过的 tab 保持存活（状态不丢），未访问的不提前创建。
++    @State private var visited: Set<Int> = [0]
+ 
+     var body: some View {
+-        TabView(selection: Binding(get: { selection.index }, set: { index in
+-            if index == 2 { selection.libraryVisit += 1 }
+-            selection.index = index
+-        })) {
+-            stack { HomeView() }.tabItem {
+-                Image(uiImage: AppTabIcons.image(for: .home, selected: selection.index == 0, theme: model.theme))
+-                Text("首页")
+-            }.tag(0)
+-            stack { DiscoverView() }.tabItem {
+-                Image(uiImage: AppTabIcons.image(for: .explore, selected: selection.index == 1, theme: model.theme))
+-                Text("发现")
+-            }.tag(1)
+-            stack { LibraryView(visit: selection.libraryVisit) }.tabItem {
+-                Image(uiImage: AppTabIcons.image(for: .videoLibrary, selected: selection.index == 2, theme: model.theme))
+-                Text("片单")
+-            }.tag(2)
+-            stack { MyView() }.tabItem {
+-                Image(uiImage: AppTabIcons.image(for: .person, selected: selection.index == 3, theme: model.theme))
+-                Text("我的")
+-            }.tag(3)
++        // 不用 TabView：.toolbar(.hidden, for: .tabBar) 挂在 TabView 上
++        // 不向下传播，沉浸首页又显式 .automatic，底栏在宿主内照样显示
++        // 并与 Gnoix 底栏重叠（1.0.0 手机实测）。改手动切换：四页
++        // 叠放、只显示选中页，内容自然下移贴紧宿主导航栏上方，
++        // 切换只靠小房子胶囊（HouseNav.swift）。
++        ZStack {
++            page(0) { HomeView() }
++            page(1) { DiscoverView() }
++            page(2) { LibraryView(visit: selection.libraryVisit) }
++            page(3) { MyView() }
++        }
++        .onChange(of: selection.index) { index in
++            visited.insert(index)
++            if index != 0 { model.recommendationPreloads.clear() }
          }
-         .onChange(of: selection.index) { if $0 != 0 { model.recommendationPreloads.clear() } }
+-        .onChange(of: selection.index) { if $0 != 0 { model.recommendationPreloads.clear() } }
          .tint(model.appearance.accent)
 -        .toolbarBackground(model.appearance.background, for: .tabBar)
 -        .toolbarBackground(.visible, for: .tabBar)
-+        // 底部导航整条取消，改小房子胶囊弹出切换（HouseNav.swift）。
-+        .toolbar(.hidden, for: .tabBar)
          .environment(\.colorScheme, model.isDark ? .dark : .light)
++        .fullScreenCover(item: $model.playback) { request in PlayerScreen(request: request, model: model).environmentObject(library) }
++        .alert("暂时无法播放", isPresented: openErrorVisible) { Button("好") { model.openError = nil } } message: { Text(model.openError ?? "") }
      }
  
+-    private func stack<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+-        NavigationStack { content().navigationDestination(for: Drama.self) { DetailView(drama: $0) } }
++    private var openErrorVisible: Binding<Bool> { Binding(get: { model.openError != nil }, set: { if !$0 { model.openError = nil } }) }
++
++    @ViewBuilder private func page<Content: View>(_ index: Int, @ViewBuilder content: () -> Content) -> some View {
++        if visited.contains(index) || selection.index == index {
++            NavigationStack { content().navigationDestination(for: Drama.self) { DetailView(drama: $0) } }
++                .opacity(selection.index == index ? 1 : 0)
++                .allowsHitTesting(selection.index == index)
++                .accessibilityHidden(selection.index != index)
++                .zIndex(selection.index == index ? 1 : 0)
++        }
+     }
+ }
+ 
 diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
-index dc88bd6..5603103 100644
+index dc88bd6..c55e59d 100644
 --- a/Sources/UI/DiscoveryViews.swift
 +++ b/Sources/UI/DiscoveryViews.swift
-@@ -125,7 +125,7 @@ struct HomeView: View {
+@@ -54,7 +54,6 @@ private struct RecommendationPreloadEffect: ViewModifier {
+     @EnvironmentObject private var model: AppModel
+     @EnvironmentObject private var library: LibraryStore
+     @ObservedObject private var account = AccountService.shared
+-    @Environment(\.scenePhase) private var scenePhase
+ 
+     private struct Target: Equatable {
+         let card: Drama
+@@ -64,7 +63,7 @@ private struct RecommendationPreloadEffect: ViewModifier {
+     }
+ 
+     private var target: Target? {
+-        guard let candidate, model.preloadRecommend, scenePhase == .active, model.tabSelection.index == 0,
++        guard let candidate, model.preloadRecommend, UIApplication.shared.applicationState == .active, model.tabSelection.index == 0,
+               model.playback == nil, model.openingDramaID == nil else { return nil }
+         return Target(card: candidate, owner: account.historyOwner, quality: model.playbackQuality,
+                       resume: model.watchedEntry(for: candidate))
+@@ -125,7 +124,7 @@ struct HomeView: View {
                  ImmersiveFeed(loader: loader, feed: $feed,
                                load: { load(reset: $0) }, onViewed: { onGuessViewed($0) }).toolbar(.hidden, for: .navigationBar)
              } else {
@@ -26,7 +132,67 @@ index dc88bd6..5603103 100644
                      .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { homeViewport = $0 }
                      .onChange(of: lastVisible) { _ in prefetchClassic() }
                      .onChange(of: loader.isLoading) { if !$0 { prefetchClassic() } }
-@@ -940,7 +940,6 @@ private struct ImmersivePage: View {
+@@ -475,7 +474,6 @@ private struct ImmersiveFeed: View {
+                 }
+             }
+         }
+-        .toolbar(discussion == nil ? .automatic : .hidden, for: .tabBar)
+         .modifier(RecommendationPreloadEffect(candidate: nextRecommendation, recent: preview.recent))
+         .task(id: nearbyIDs) { await preview.frames.warm(nearbyIDs) }
+         .onChange(of: loader.isLoading) { if !$0 { prefetch() } }
+@@ -506,7 +504,16 @@ private struct ImmersiveFeed: View {
+         .onChange(of: feed) { _ in closeComments(); preview.resetFeed() }
+         .onChange(of: account.historyOwner) { _ in closeComments(); preview.resetFeed(); syncPreview() }
+         .onChange(of: model.playbackQuality) { _ in preview.resetFeed(); syncPreview() }
+-        .onAppear { visible = true; model.feedOnScreen = true; syncPreview(); prefetch() }
++        .onAppear { visible = model.tabSelection.index == 0; model.feedOnScreen = visible; syncPreview(); prefetch() }
++        .onChange(of: model.tabSelection.index) { index in
++            // 手动 tab 切换不触发 onAppear/onDisappear，可见性跟随选择走：
++            // 切走停试播，切回首页恢复。
++            visible = index == 0
++            model.feedOnScreen = visible
++            syncPreview()
++            if visible { prefetch() }
++        }
++        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in syncPreview() }
+         .onDisappear {
+             discussion = nil; visible = false; model.feedOnScreen = false
+             model.refreshSystemAppearance(); syncPreview()
+@@ -597,7 +604,11 @@ private struct ImmersiveFeed: View {
+     }
+ 
+     private func isCurrentPage(_ drama: Drama) -> Bool {
+-        visible && scenePhase == .active && model.playback == nil
++        // 不再用 visible/scenePhase 门控：插件根视图嵌在宿主里，
++        // scenePhase 与 onAppear/onDisappear 时序与独立 App 不同，
++        // 1.0.0 实测试播不启动、点立即播放被静默吞掉。tab 选择与
++        // 播放状态才是可靠信号。
++        model.playback == nil
+             && model.theme == .immersive && model.tabSelection.index == 0
+             && loader.dramas.indices.contains(index) && loader.dramas[index].id == drama.id
+     }
+@@ -658,8 +669,9 @@ private struct ImmersiveFeed: View {
+     }
+ 
+     private func syncPreview(phase: ScenePhase? = nil) {
+-        // The iOS 16 onChange closure can still capture the previous phase when cached cards load at launch.
+-        guard (phase ?? scenePhase) == .active, model.theme == .immersive else { preview.stop(); return }
++        // 插件形态下 scenePhase 不可靠（宿主场景），改看应用状态；
++        // 回到前台由 didBecomeActive 通知重新同步。
++        guard UIApplication.shared.applicationState == .active, model.theme == .immersive else { preview.stop(); return }
+         if model.playback != nil {
+             preview.suspendForFullPlayer()
+         } else if !visible || model.tabSelection.index != 0 {
+@@ -685,7 +697,7 @@ private struct ImmersiveFeed: View {
+     }
+ 
+     private var nearbyIDs: [String] {
+-        guard feed == .recommendation, visible, scenePhase == .active, model.playback == nil else { return [] }
++        guard feed == .recommendation, visible, UIApplication.shared.applicationState == .active, model.playback == nil else { return [] }
+         let center = index
+         return [center, center - 1, center + 1, center - 2, center + 2].compactMap {
+             loader.dramas.indices.contains($0) ? loader.dramas[$0].id : nil
+@@ -940,7 +952,6 @@ private struct ImmersivePage: View {
      @EnvironmentObject private var library: LibraryStore
      @ObservedObject private var account = AccountService.shared
      @State private var summaryExpanded = false
@@ -34,7 +200,7 @@ index dc88bd6..5603103 100644
  
      private var picture: some View {
          Color.black.overlay {
-@@ -1026,8 +1025,9 @@ private struct ImmersivePage: View {
+@@ -1026,8 +1037,9 @@ private struct ImmersivePage: View {
          }.allowsHitTesting(false)
  
          // Left column: status/heat badge + title + collapsible summary + play button with preview progress.
@@ -46,7 +212,7 @@ index dc88bd6..5603103 100644
              VStack(alignment: .leading, spacing: 7) {
                  statusPill(watched: watched, continues: episodeNumber != nil)
                  detailLink {
-@@ -1069,37 +1069,7 @@ private struct ImmersivePage: View {
+@@ -1069,37 +1081,7 @@ private struct ImmersivePage: View {
              }
              .frame(maxWidth: .infinity, alignment: .leading)
  
@@ -85,10 +251,23 @@ index dc88bd6..5603103 100644
          }
          .frame(maxWidth: wide ? 560 : .infinity)
          .padding(.leading, 16 + insets.leading)
-@@ -1248,21 +1218,6 @@ private struct ImmersivePage: View {
-                    recordsLocalHistory: true, feedPreview: preview)
+@@ -1237,32 +1219,27 @@ private struct ImmersivePage: View {
      }
  
+     private func playFull() {
+-        guard isCurrent() else { return }
++        // 点按本身就是可见性证明，不再用 isCurrent() 门控吞掉点击
++        // （1.0.0 实测点立即播放毫无反应）。加载失败会走错误 alert。
+         if let detail { playFull(detail) }
+         else { model.loadPlaybackDetail(drama, onLoad: playFull) }
+     }
+ 
+     private func playFull(_ detail: DramaDetail) {
+-        guard isCurrent(), detail.drama.id == drama.id else { return }
+-        model.play(detail, resume: preview.resumeEntry(in: detail, saved: watchedEntry),
+-                   recordsLocalHistory: true, feedPreview: preview)
+-    }
+-
 -    private func rail(_ symbol: String, _ label: String, tint: Color = .white) -> some View {
 -        VStack(spacing: 3) {
 -            Image(systemName: symbol)
@@ -100,14 +279,26 @@ index dc88bd6..5603103 100644
 -                .font(.system(size: 12, weight: .semibold))
 -                .foregroundStyle(.white.opacity(0.95))
 -                .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
--        }
++        guard detail.drama.id == drama.id else { return }
++        let resume = preview.resumeEntry(in: detail, saved: watchedEntry)
++        if model.playback != nil {
++            // 上一次 cover 若没真正呈现，playback 会残留并挡住后续点击；
++            // 先清掉，下一拍再设新请求让 cover 重新呈现。
++            model.playback = nil
++            DispatchQueue.main.async { [model, preview] in
++                model.play(detail, resume: resume, recordsLocalHistory: true, feedPreview: preview)
++            }
++        } else {
++            model.play(detail, resume: resume, recordsLocalHistory: true, feedPreview: preview)
+         }
 -        .frame(minWidth: 48, minHeight: 48)
 -        .contentShape(Rectangle())
--    }
+     }
++
  }
  
  struct DiscoverView: View {
-@@ -1366,7 +1321,7 @@ struct DiscoverView: View {
+@@ -1366,7 +1343,7 @@ struct DiscoverView: View {
          .disabled(swipePage != nil)
          .simultaneousGesture(channelSwipe)
          .navigationTitle("发现")

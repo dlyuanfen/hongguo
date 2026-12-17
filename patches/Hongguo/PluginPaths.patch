@@ -156,10 +156,10 @@ index f2db8c2..02dee0a 100644
          reload()
 diff --git a/Sources/Core/HongguoPaths.swift b/Sources/Core/HongguoPaths.swift
 new file mode 100644
-index 0000000..c9dd37c
+index 0000000..47e3353
 --- /dev/null
 +++ b/Sources/Core/HongguoPaths.swift
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,63 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +import Foundation
 +
@@ -176,15 +176,18 @@ index 0000000..c9dd37c
 +    static var overrideCacheDirectory: URL?
 +
 +    /// 原 Application Support 根（上游代码在其下拼 "Hongguo/…"）。
++    /// 未注入时回落系统目录（独立 App 形态）；切勿写成自引用递归。
 +    static var applicationSupport: URL {
 +        overrideDataDirectory
-+            ?? HongguoPaths.applicationSupport
++            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
++            ?? FileManager.default.temporaryDirectory
 +    }
 +
 +    /// 原 Caches 根（上游在其下拼 PreparedMedia-v1 等子目录）。
 +    static var caches: URL {
 +        overrideCacheDirectory
-+            ?? HongguoPaths.caches
++            ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
++            ?? FileManager.default.temporaryDirectory
 +    }
 +
 +    /// 偏好隔离：HongguoPaths.defaults 是宿主的，上游键名很通用
