@@ -1,0 +1,115 @@
+# XcodeGen 工程定义：HongguoPlugin（红果插件 1.0.0，基底 OOIUA/hongguo-ios v0.2.2）
+#
+# 目录布局（三个仓库平级，CI 也是这么摆的）：
+#   <workspace>/Hongguo               # OOIUA/hongguo-ios，固定 commit，apply patches/Hongguo/*.patch 后
+#   <workspace>/Gnoix                 # oilycn/Gnoix，main（PluginKit）
+#   <workspace>/hongguo-gnoix-plugin  # 本仓库
+#
+# 上游是单 target SwiftUI App、零第三方依赖，所以插件 target 直接把
+# 上游 Sources 并进来同模块编译（桥 HongguoPluginBridge 在上游树内），
+# 不走 SwiftPM。PluginKit 的接法与 imusic 完全一致。
+name: HongguoPlugin
+options:
+  bundleIdPrefix: com.hongguo.gnoix.plugin
+  deploymentTarget:
+    iOS: "16.0"
+  settingPresets: all
+packages:
+  # Gnoix PluginKit 里有文件 import Kingfisher，宿主工程用 CocoaPods 供，
+  # 这里改走 SwiftPM，只链给 GnoixPluginKit target（同 imusic）。
+  kingfisher:
+    url: https://github.com/onevcat/Kingfisher
+    from: "8.0.0"
+targets:
+  GnoixPluginKit:
+    type: framework
+    platform: iOS
+    sources:
+      - path: ../Gnoix/PluginKit/Contract
+        excludes:
+          - ObjC
+      - path: ../Gnoix/PluginKit/Plugin
+    dependencies:
+      - package: kingfisher
+        product: Kingfisher
+    settings:
+      base:
+        # 必须 YES，理由见 imusic project.yml 同处注释（dlopen 符号形态）。
+        BUILD_LIBRARY_FOR_DISTRIBUTION: YES
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        SUPPORTED_PLATFORMS: iphoneos
+        ARCHS: arm64
+        ONLY_ACTIVE_ARCH: NO
+        SKIP_INSTALL: NO
+        CODE_SIGNING_ALLOWED: NO
+  HongguoPlugin:
+    type: framework
+    platform: iOS
+    sources:
+      - path: Sources/HongguoPlugin
+      # 上游全部源码同模块编译；JS 散文件排除，改走下面 folder 引用，
+      # 免得与 Resources/HongguoJS 里的同名文件在 bundle 根撞名。
+      - path: ../Hongguo/Sources
+        excludes:
+          - "Networking/*.js"
+          - "Media/README.md"
+          - "Networking/VERIFICATION.md"
+      # 品牌图等资产目录编译进 framework，代码以
+      # Image("BrandLogo", bundle: HongguoPaths.resourceBundle) 读取。
+      - path: ../Hongguo/Resources/Assets.xcassets
+      # 协议签名 JS（BufferRuntime/PureSign/PlayerSignV5/UpstreamVideoTab）：
+      # CI 从上游 checkout 拷进 Resources/HongguoJS，以 folder 引用原样
+      # 进 framework，HongguoPaths.resourceURL 从 HongguoJS 子目录找。
+      # 不要用 resources: 键，xcodegen 会静默忽略（imusic 教训）。
+      - path: Resources/HongguoJS
+        type: folder
+      # GPL-3.0 与第三方声明随包分发。
+      - path: Resources/Licenses
+        type: folder
+    info:
+      path: Resources/Info.plist
+      # XcodeGen 每次生成都会按下面 properties 重写 Info.plist，
+      # 全部键必须写在这里（同 imusic）。
+      properties:
+        CFBundleDevelopmentRegion: zh_CN
+        CFBundleExecutable: HongguoPlugin
+        CFBundleIdentifier: com.hongguo.gnoix.plugin.hongguo
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleName: HongguoPlugin
+        CFBundlePackageType: FMWK
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleSupportedPlatforms:
+          - iPhoneOS
+        CFBundleVersion: "1"
+        GnoixPluginAPIVersion: 1
+        GnoixPluginEntryClass: HongguoPluginEntry
+        GnoixPluginID: hongguo
+        GnoixPluginName: 红果
+        MinimumOSVersion: "16.0"
+        UIDeviceFamily:
+          - 1
+        UIRequiredDeviceCapabilities:
+          - arm64
+        UIBackgroundModes:
+          - audio
+        NSPhotoLibraryAddUsageDescription: 用于把红果账号登录二维码保存到相册，便于在另一台设备上扫码。
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hongguo.gnoix.plugin.hongguo
+        # 插件 target 保持 NO（同 imusic，防全局 library evolution）。
+        BUILD_LIBRARY_FOR_DISTRIBUTION: NO
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: targeted
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        SUPPORTED_PLATFORMS: iphoneos
+        ARCHS: arm64
+        ONLY_ACTIVE_ARCH: NO
+        SKIP_INSTALL: NO
+        CODE_SIGNING_ALLOWED: NO
+        INFOPLIST_FILE: Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        # 上游工程链 zlib（OTHER_LDFLAGS -lz），插件同样需要。
+        OTHER_LDFLAGS: "-lz"
+    dependencies:
+      - target: GnoixPluginKit

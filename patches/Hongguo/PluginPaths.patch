@@ -1,0 +1,565 @@
+diff --git a/Sources/Account/AccountService.swift b/Sources/Account/AccountService.swift
+index b898509..6fe9896 100644
+--- a/Sources/Account/AccountService.swift
++++ b/Sources/Account/AccountService.swift
+@@ -52,7 +52,7 @@ private final class AccountTransport: NSObject, URLSessionTaskDelegate {
+ private enum AccountVault {
+     static let keyService = "com.ooiua.hongguo.ios.account-key"
+     static var url: URL {
+-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++        HongguoPaths.applicationSupport
+             .appendingPathComponent("Hongguo/account-v1.enc")
+     }
+     static func save(_ snapshot: AccountSnapshot) throws {
+@@ -109,9 +109,9 @@ final class AccountService: ObservableObject {
+     @Published private(set) var favoriteBusyIDs = Set<String>()
+     @Published private(set) var pendingProgressCount = 0
+     @Published private(set) var lastSyncAt: Date?
+-    @Published var progressUploadsEnabled = UserDefaults.standard.bool(forKey: "account.progressUploadsEnabled") {
++    @Published var progressUploadsEnabled = HongguoPaths.defaults.bool(forKey: "account.progressUploadsEnabled") {
+         didSet {
+-            UserDefaults.standard.set(progressUploadsEnabled, forKey: "account.progressUploadsEnabled")
++            HongguoPaths.defaults.set(progressUploadsEnabled, forKey: "account.progressUploadsEnabled")
+             if !progressUploadsEnabled { cancelUploads(); pendingProgress = [:]; try? persist() }
+         }
+     }
+diff --git a/Sources/Account/AccountView.swift b/Sources/Account/AccountView.swift
+index ea2a4c4..666163b 100644
+--- a/Sources/Account/AccountView.swift
++++ b/Sources/Account/AccountView.swift
+@@ -128,7 +128,7 @@ struct AccountView: View {
+             if !account.hasCredentials && !account.authenticated {
+                 Section {
+                     VStack(spacing: 8) {
+-                        Image("BrandLogo").resizable().scaledToFit().frame(width: 56, height: 56).accessibilityHidden(true)
++                        Image("BrandLogo", bundle: HongguoPaths.resourceBundle).resizable().scaledToFit().frame(width: 56, height: 56).accessibilityHidden(true)
+                         Text("登录红果账号").font(.title3.bold()).foregroundStyle(model.appearance.ink)
+                         Text("登录后可同步收藏、观看历史、点赞与预约").font(.footnote).foregroundStyle(model.appearance.muted)
+                         if account.busy { ProgressView().padding(.top, 4) }
+@@ -373,8 +373,8 @@ final class WebLoginModel: ObservableObject {
+     /// Persisted before each request, so cancelling, changing the number or restarting cannot send early.
+     private static let retryKey = "smsRetryAt"
+     private var retryAt: Date {
+-        get { Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: Self.retryKey)) }
+-        set { UserDefaults.standard.set(newValue.timeIntervalSince1970, forKey: Self.retryKey) }
++        get { Date(timeIntervalSince1970: HongguoPaths.defaults.double(forKey: Self.retryKey)) }
++        set { HongguoPaths.defaults.set(newValue.timeIntervalSince1970, forKey: Self.retryKey) }
+     }
+ 
+     init() { startSMSCountdown() }
+diff --git a/Sources/App/HongguoApp.swift b/Sources/App/HongguoApp.swift
+index b19c6cd..0dfedac 100644
+--- a/Sources/App/HongguoApp.swift
++++ b/Sources/App/HongguoApp.swift
+@@ -1,22 +1,16 @@
+ import SwiftUI
+ 
+-@main
+-struct HongguoApp: App {
+-    /// Supplies the orientation lock used by 全屏观看.
+-    @UIApplicationDelegateAdaptor(HongguoAppDelegate.self) private var appDelegate
+-    @StateObject private var model = AppModel()
+-    @StateObject private var library = LibraryStore.shared
+-    /// The default cache is small; covers are preloaded into it, and are about 50 KB each.
+-    init() { URLCache.shared = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024) }
+-    var body: some Scene { WindowGroup { RootView().environmentObject(model).environmentObject(library) } }
+-}
++// 插件形态没有 @main 场景：入口在 HongguoPluginBridge.makeRootView()，
++/// 宿主 Gnoix 提供窗口与 AppDelegate。方向锁改走
++/// InterfaceOrientationLock 的 scene.requestGeometryUpdate，
++/// 是否生效取决于宿主声明的方向（未经手机验证）。
+ 
+ struct RootView: View {
+     @EnvironmentObject private var model: AppModel
+     @EnvironmentObject private var library: LibraryStore
+     @Environment(\.colorScheme) private var systemScheme
+     @Environment(\.scenePhase) private var scenePhase
+-    @AppStorage("hasChosenTheme") private var hasChosenTheme = false
++    @AppStorage("hasChosenTheme", store: HongguoPaths.defaults) private var hasChosenTheme = false
+     @State private var welcomeVisible = false
+     @State private var pendingTheme = AppTheme.immersive
+ 
+diff --git a/Sources/App/HongguoPluginBridge.swift b/Sources/App/HongguoPluginBridge.swift
+new file mode 100644
+index 0000000..44a4bce
+--- /dev/null
++++ b/Sources/App/HongguoPluginBridge.swift
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: GPL-3.0-only
++import SwiftUI
++
++/// 插件桥：与上游源码同模块编译，把根视图与存储注入暴露给插件 target。
++/// 插件 target 只依赖这里的 public API，不直接摸 AppModel/LibraryStore。
++@MainActor
++public enum HongguoPluginBridge {
++
++    /// 宿主给的插件专属目录。必须在根视图（及 AppModel/LibraryStore/
++    /// AccountService 等单例）创建之前调用，各 store 在首次访问时
++    /// 就把路径定死了，设晚了本次启动还是旧目录。
++    public static func configureStorage(dataDirectory: URL, cacheDirectory: URL) {
++        HongguoPaths.overrideDataDirectory = dataDirectory
++        HongguoPaths.overrideCacheDirectory = cacheDirectory
++    }
++
++    public static func makeRootView() -> AnyView {
++        AnyView(HongguoPluginRootView())
++    }
++
++    /// 切走插件 tab / 卸载时记一次落盘，不断播、不清缓存。
++    public static func checkpoint() {
++        LibraryStore.shared.flush()
++    }
++}
++
++/// 独立 App 的 HongguoApp 场景内容在插件里的等价物：
++/// 同样的 model/library 注入与 URLCache 容量，只是没有 @main/WindowGroup。
++private struct HongguoPluginRootView: View {
++    @StateObject private var model = AppModel()
++    @StateObject private var library = LibraryStore.shared
++
++    init() {
++        URLCache.shared = URLCache(memoryCapacity: 32 * 1024 * 1024,
++                                   diskCapacity: 200 * 1024 * 1024)
++    }
++
++    var body: some View {
++        RootView()
++            .environmentObject(model)
++            .environmentObject(library)
++    }
++}
+diff --git a/Sources/Core/CacheStorage.swift b/Sources/Core/CacheStorage.swift
+index 346d54d..6d74df2 100644
+--- a/Sources/Core/CacheStorage.swift
++++ b/Sources/Core/CacheStorage.swift
+@@ -27,7 +27,7 @@ struct CacheSnapshot: Equatable, Sendable {
+ /// Measures and clears only temporary cache locations; never touches favorites, history, preferences, or account files.
+ enum CacheStorage {
+     static var defaultUpdatesDirectory: URL {
+-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
++        HongguoPaths.caches
+             .appendingPathComponent("HongguoUpdates-v1", isDirectory: true)
+     }
+ 
+diff --git a/Sources/Core/FollowingStore.swift b/Sources/Core/FollowingStore.swift
+index f2db8c2..02dee0a 100644
+--- a/Sources/Core/FollowingStore.swift
++++ b/Sources/Core/FollowingStore.swift
+@@ -109,7 +109,7 @@ final class FollowingStore: ObservableObject {
+     }
+ 
+     init(directory: URL? = nil, owner: String? = nil) {
+-        self.directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++        self.directory = directory ?? HongguoPaths.applicationSupport
+             .appendingPathComponent("Hongguo", isDirectory: true)
+         self.owner = owner
+         reload()
+diff --git a/Sources/Core/HongguoPaths.swift b/Sources/Core/HongguoPaths.swift
+new file mode 100644
+index 0000000..c9dd37c
+--- /dev/null
++++ b/Sources/Core/HongguoPaths.swift
+@@ -0,0 +1,60 @@
++// SPDX-License-Identifier: GPL-3.0-only
++import Foundation
++
++/// 插件模式下的路径与偏好隔离（imusic 同款做法）。
++///
++/// Gnoix 插件没有自己的 App 沙盒：Application Support / Caches 都是宿主
++/// Gnoix 的。宿主经 context.storage 给插件专属 dataDirectory /
++/// cacheDirectory，HongguoPluginBridge.configureStorage 在根视图创建前
++/// 把它们写进这里；上游各 store 原本拼在 Application Support 下的
++/// "Hongguo/…" 子目录，于是整体落进插件数据目录，不污染宿主、
++/// 也不与宿主或其他插件撞名。未注入时保持上游原行为。
++enum HongguoPaths {
++    static var overrideDataDirectory: URL?
++    static var overrideCacheDirectory: URL?
++
++    /// 原 Application Support 根（上游代码在其下拼 "Hongguo/…"）。
++    static var applicationSupport: URL {
++        overrideDataDirectory
++            ?? HongguoPaths.applicationSupport
++    }
++
++    /// 原 Caches 根（上游在其下拼 PreparedMedia-v1 等子目录）。
++    static var caches: URL {
++        overrideCacheDirectory
++            ?? HongguoPaths.caches
++    }
++
++    /// 偏好隔离：HongguoPaths.defaults 是宿主的，上游键名很通用
++    /// （theme / speed / autoNext…），会与宿主或其他插件互相覆盖。
++    /// 改走插件自己的 suite，落盘在宿主容器 Preferences 下。
++    static let defaults: UserDefaults =
++        UserDefaults(suiteName: "hongguo.gnoix.plugin") ?? .standard
++
++    /// 插件 framework 的 bundle（资源与版本号都从这里读，
++    /// Bundle.main 在插件里是宿主 Gnoix）。
++    static var resourceBundle: Bundle { Bundle(for: HongguoBundleMarker.self) }
++
++    /// JS 等散文件资源：先找 framework 根目录的 HongguoJS 文件夹，
++    /// 再找 framework 根，最后回落 Bundle.main（独立 App 形态）。
++    static func resourceURL(name: String, extension ext: String) -> URL? {
++        let bundle = resourceBundle
++        if let url = bundle.url(forResource: name, withExtension: ext, subdirectory: "HongguoJS") {
++            return url
++        }
++        if let url = bundle.url(forResource: name, withExtension: ext) {
++            return url
++        }
++        return Bundle.main.url(forResource: name, withExtension: ext)
++    }
++
++    static var version: String {
++        resourceBundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
++    }
++
++    static var build: String {
++        resourceBundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
++    }
++}
++
++private final class HongguoBundleMarker {}
+diff --git a/Sources/Core/LibraryStore.swift b/Sources/Core/LibraryStore.swift
+index 1c33be0..bfa057e 100644
+--- a/Sources/Core/LibraryStore.swift
++++ b/Sources/Core/LibraryStore.swift
+@@ -37,7 +37,7 @@ final class LibraryStore: ObservableObject {
+     }
+ 
+     init(directory: URL? = nil) {
+-        let root = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++        let root = directory ?? HongguoPaths.applicationSupport
+             .appendingPathComponent("Hongguo", isDirectory: true)
+         fileURL = root.appendingPathComponent("library-v1.json")
+         reload()
+diff --git a/Sources/Core/WatchStats.swift b/Sources/Core/WatchStats.swift
+index c93a585..fb25b58 100644
+--- a/Sources/Core/WatchStats.swift
++++ b/Sources/Core/WatchStats.swift
+@@ -93,7 +93,7 @@ final class WatchStatsStore: ObservableObject {
+     init(directory: URL? = nil, now: @escaping () -> Date = Date.init) {
+         self.now = now
+         today = watchDay(now())
+-        let root = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++        let root = directory ?? HongguoPaths.applicationSupport
+             .appendingPathComponent("Hongguo", isDirectory: true)
+         file = root.appendingPathComponent("WatchStats", isDirectory: true).appendingPathComponent("days-v1.json")
+         // A bounded first read also orders a reopened store after any outstanding writes.
+diff --git a/Sources/Danmaku/DanmakuEmojiPack.swift b/Sources/Danmaku/DanmakuEmojiPack.swift
+index 3809fbb..0b8e486 100644
+--- a/Sources/Danmaku/DanmakuEmojiPack.swift
++++ b/Sources/Danmaku/DanmakuEmojiPack.swift
+@@ -62,9 +62,7 @@ final class DanmakuEmojiPack: @unchecked Sendable {
+         if let cacheDirectory {
+             self.rootDirectory = cacheDirectory
+         } else {
+-            let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+-                ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+-            self.rootDirectory = caches.appendingPathComponent("HongguoDanmakuEmoji-v1", isDirectory: true)
++            self.rootDirectory = HongguoPaths.caches.appendingPathComponent("HongguoDanmakuEmoji-v1", isDirectory: true)
+         }
+         self.fetcher = fetcher ?? { url in try await Self.defaultFetch(url) }
+         self.postUpdate = postUpdate ?? {
+diff --git a/Sources/Media/MediaPreparer.swift b/Sources/Media/MediaPreparer.swift
+index 2afa00f..7a0cbde 100644
+--- a/Sources/Media/MediaPreparer.swift
++++ b/Sources/Media/MediaPreparer.swift
+@@ -15,7 +15,7 @@ actor MediaPreparer {
+ 
+     private let root: URL
+     init(root: URL? = nil) {
+-        self.root = root ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
++        self.root = root ?? HongguoPaths.caches
+             .appendingPathComponent("PreparedMedia-v1", isDirectory: true)
+     }
+     private struct CacheRecord: Codable { let bytes: Int; let sha256: String }
+@@ -113,7 +113,7 @@ actor MediaPreparer {
+ 
+     /// Bytes on disk in both playback caches (prepared episodes and progressive chunks).
+     func cacheSize() -> Int64 {
+-        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
++        let caches = HongguoPaths.caches
+         var total: Int64 = 0
+         for folder in [root, caches.appendingPathComponent("ProgressiveMedia-v1", isDirectory: true)] {
+             guard let files = fm.enumerator(at: folder, includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]) else { continue }
+diff --git a/Sources/Media/ProgressiveCache.swift b/Sources/Media/ProgressiveCache.swift
+index 84380a9..f252c4a 100644
+--- a/Sources/Media/ProgressiveCache.swift
++++ b/Sources/Media/ProgressiveCache.swift
+@@ -12,7 +12,7 @@ actor ProgressiveCache {
+     private let fm = FileManager.default
+ 
+     init(root: URL? = nil, limit: Int = MP4Processor.maximumBytes) {
+-        self.root = root ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
++        self.root = root ?? HongguoPaths.caches
+             .appendingPathComponent("ProgressiveMedia-v1", isDirectory: true)
+         self.limit = limit
+     }
+diff --git a/Sources/Networking/PlaybackIdentityStore.swift b/Sources/Networking/PlaybackIdentityStore.swift
+index 14929bd..2230bf4 100644
+--- a/Sources/Networking/PlaybackIdentityStore.swift
++++ b/Sources/Networking/PlaybackIdentityStore.swift
+@@ -4,13 +4,13 @@ import Foundation
+ /// Local, best-effort storage for the anonymous identity proven by native playback.
+ struct PlaybackIdentityStore {
+     static var applicationFile: URL {
+-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++        HongguoPaths.applicationSupport
+             .appendingPathComponent("Hongguo/AnonymousPlayback", isDirectory: true)
+             .appendingPathComponent("identity-v1.json")
+     }
+ 
+     static var recommendationFile: URL {
+-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++        HongguoPaths.applicationSupport
+             .appendingPathComponent("Hongguo/AnonymousPlayback", isDirectory: true)
+             .appendingPathComponent("recommendation-identity-v1.json")
+     }
+diff --git a/Sources/Networking/ProtocolSigner.swift b/Sources/Networking/ProtocolSigner.swift
+index a11f6f5..8fa4e31 100644
+--- a/Sources/Networking/ProtocolSigner.swift
++++ b/Sources/Networking/ProtocolSigner.swift
+@@ -32,7 +32,7 @@ actor ProtocolSigner {
+         runtime.setObject(hash, forKeyedSubscript: "__hgHash" as NSString)
+         runtime.setObject(random, forKeyedSubscript: "__hgRandom" as NSString)
+         for name in ["BufferRuntime", "PureSign", "PlayerSignV5"] {
+-            let path = resourceDirectory?.appendingPathComponent(name + ".js") ?? Bundle.main.url(forResource: name, withExtension: "js")
++            let path = resourceDirectory?.appendingPathComponent(name + ".js") ?? HongguoPaths.resourceURL(name: name, extension: "js")
+             guard let path, let script = try? String(contentsOf: path, encoding: .utf8) else {
+                 throw HGError.message("本机协议资源缺失，请重新安装")
+             }
+diff --git a/Sources/Networking/RecommendationHistory.swift b/Sources/Networking/RecommendationHistory.swift
+index dea3b6c..15eaf37 100644
+--- a/Sources/Networking/RecommendationHistory.swift
++++ b/Sources/Networking/RecommendationHistory.swift
+@@ -33,7 +33,7 @@ actor RecommendationHistory {
+ 
+     init(directory: URL? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
+         self.now = now
+-        let root = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++        let root = directory ?? HongguoPaths.applicationSupport
+             .appendingPathComponent("Hongguo", isDirectory: true)
+         file = root.appendingPathComponent("recommendations-v1.json")
+         homeCacheFile = root.appendingPathComponent("home-cache-v1.json")
+diff --git a/Sources/Networking/UpstreamVideoTab.swift b/Sources/Networking/UpstreamVideoTab.swift
+index 36a89d8..eab1266 100644
+--- a/Sources/Networking/UpstreamVideoTab.swift
++++ b/Sources/Networking/UpstreamVideoTab.swift
+@@ -12,7 +12,7 @@ actor UpstreamVideoTab {
+     private func runtime() throws -> JSContext {
+         if let context { return context }
+         let script = resourceDirectory?.appendingPathComponent("UpstreamVideoTab.js")
+-            ?? Bundle.main.url(forResource: "UpstreamVideoTab", withExtension: "js")
++            ?? HongguoPaths.resourceURL(name: "UpstreamVideoTab", extension: "js")
+         guard let script, script.isFileURL, let source = try? String(contentsOf: script, encoding: .utf8),
+               let runtime = JSContext() else { throw HGError.message("本机播放协议资源缺失") }
+         let random: @convention(block) (Int) -> String = { count in
+diff --git a/Sources/UI/AppModel.swift b/Sources/UI/AppModel.swift
+index ef4de9c..53e9904 100644
+--- a/Sources/UI/AppModel.swift
++++ b/Sources/UI/AppModel.swift
+@@ -79,42 +79,42 @@ final class TabSelection: ObservableObject {
+ 
+ @MainActor
+ final class AppModel: ObservableObject {
+-    @Published var theme: AppTheme { didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme"); recommendationPreloads.clear() } }
++    @Published var theme: AppTheme { didSet { HongguoPaths.defaults.set(theme.rawValue, forKey: "theme"); recommendationPreloads.clear() } }
+     /// nil until the user picks a mode; defaults to following the system appearance.
+-    @Published var appearanceMode: AppearanceMode? { didSet { UserDefaults.standard.set(appearanceMode?.rawValue, forKey: "appearanceMode") } }
++    @Published var appearanceMode: AppearanceMode? { didSet { HongguoPaths.defaults.set(appearanceMode?.rawValue, forKey: "appearanceMode") } }
+     /// 沉浸暗场's video feed stays dark in every mode, including its status bar and tab bar.
+     @Published var feedOnScreen = false
+-    @Published var autoNext: Bool { didSet { UserDefaults.standard.set(autoNext, forKey: "autoNext") } }
+-    @Published var automaticPictureInPicture: Bool { didSet { UserDefaults.standard.set(automaticPictureInPicture, forKey: "automaticPictureInPicture") } }
+-    @Published var backgroundPlayback: Bool { didSet { UserDefaults.standard.set(backgroundPlayback, forKey: "backgroundPlayback") } }
+-    @Published var portraitHideStatusBar: Bool { didSet { UserDefaults.standard.set(portraitHideStatusBar, forKey: "portraitHideStatusBar") } }
++    @Published var autoNext: Bool { didSet { HongguoPaths.defaults.set(autoNext, forKey: "autoNext") } }
++    @Published var automaticPictureInPicture: Bool { didSet { HongguoPaths.defaults.set(automaticPictureInPicture, forKey: "automaticPictureInPicture") } }
++    @Published var backgroundPlayback: Bool { didSet { HongguoPaths.defaults.set(backgroundPlayback, forKey: "backgroundPlayback") } }
++    @Published var portraitHideStatusBar: Bool { didSet { HongguoPaths.defaults.set(portraitHideStatusBar, forKey: "portraitHideStatusBar") } }
+     let recommendationPreloads = RecommendationPreloads()
+     @Published var preloadRecommend: Bool {
+         didSet {
+-            UserDefaults.standard.set(preloadRecommend, forKey: "preloadRecommend")
++            HongguoPaths.defaults.set(preloadRecommend, forKey: "preloadRecommend")
+             if !preloadRecommend { recommendationPreloads.clear() }
+         }
+     }
+-    @Published var preloadNext: Bool { didSet { UserDefaults.standard.set(preloadNext, forKey: "preloadNext") } }
++    @Published var preloadNext: Bool { didSet { HongguoPaths.defaults.set(preloadNext, forKey: "preloadNext") } }
+     @Published var speedPopupStyle: SpeedPopupStyle {
+-        didSet { UserDefaults.standard.set(speedPopupStyle.rawValue, forKey: "speedPopupStyle") }
++        didSet { HongguoPaths.defaults.set(speedPopupStyle.rawValue, forKey: "speedPopupStyle") }
+     }
+-    @Published var speed: Float { didSet { UserDefaults.standard.set(speed, forKey: "speed") } }
+-    @Published var playerAspectMode: PlayerAspectMode { didSet { playerAspectMode.store(in: .standard) } }
++    @Published var speed: Float { didSet { HongguoPaths.defaults.set(speed, forKey: "speed") } }
++    @Published var playerAspectMode: PlayerAspectMode { didSet { playerAspectMode.store(in: HongguoPaths.defaults) } }
+     @Published var playbackQuality: String {
+         didSet {
+             recommendationPreloads.clear()
+             let normalized = PlaybackQuality.normalize(playbackQuality)
+             if normalized != playbackQuality { playbackQuality = normalized; return }
+-            UserDefaults.standard.set(normalized, forKey: "playbackQuality")
++            HongguoPaths.defaults.set(normalized, forKey: "playbackQuality")
+         }
+     }
+     /// 弹幕参数快照；每一项落盘一次，键名与 Android 端保持同一语义（coverage 用千分数）。
+-    @Published var danmaku: DanmakuSettings { didSet { danmaku.store(in: .standard) } }
++    @Published var danmaku: DanmakuSettings { didSet { danmaku.store(in: HongguoPaths.defaults) } }
+     /// 横屏播放手势偏好；竖屏保持原有上下滑切集与长按后拖动调进度。
+-    @Published var playerGestures: PlayerGestureSettings { didSet { playerGestures.store(in: .standard) } }
++    @Published var playerGestures: PlayerGestureSettings { didSet { playerGestures.store(in: HongguoPaths.defaults) } }
+     @Published private(set) var searchHistory: [String] {
+-        didSet { UserDefaults.standard.set(searchHistory, forKey: "search_history") }
++        didSet { HongguoPaths.defaults.set(searchHistory, forKey: "search_history") }
+     }
+     let tabSelection = TabSelection()
+     @Published var systemDark = UITraitCollection.current.userInterfaceStyle == .dark
+@@ -162,7 +162,7 @@ final class AppModel: ObservableObject {
+     }
+ 
+     init() {
+-        let defaults = UserDefaults.standard
++        let defaults = HongguoPaths.defaults
+         theme = AppTheme(rawValue: defaults.string(forKey: "theme") ?? AppTheme.immersive.rawValue) ?? .immersive
+         // The old switch 深色模式时自动切换 meant following the system.
+         appearanceMode = defaults.string(forKey: "appearanceMode").flatMap(AppearanceMode.init) ?? (defaults.bool(forKey: "followSystemDark") ? .system : nil)
+diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
+index dc00d3c..dc88bd6 100644
+--- a/Sources/UI/DiscoveryViews.swift
++++ b/Sources/UI/DiscoveryViews.swift
+@@ -155,7 +155,7 @@ struct HomeView: View {
+     private var classicHome: some View {
+         CatalogColumns(spacing: 22) {
+             HStack(spacing: 10) {
+-                Image("BrandLogo").resizable().scaledToFit().frame(width: 40, height: 40).accessibilityHidden(true)
++                Image("BrandLogo", bundle: HongguoPaths.resourceBundle).resizable().scaledToFit().frame(width: 40, height: 40).accessibilityHidden(true)
+                 VStack(alignment: .leading, spacing: 2) { Text("红果剧场").font(.title2.bold()).foregroundStyle(model.appearance.ink); Text("好故事，随时接着看").font(.caption).foregroundStyle(model.appearance.muted) }
+                 Spacer()
+                 refreshButton
+diff --git a/Sources/UI/FeedPreview.swift b/Sources/UI/FeedPreview.swift
+index af0bce7..a7cb219 100644
+--- a/Sources/UI/FeedPreview.swift
++++ b/Sources/UI/FeedPreview.swift
+@@ -103,7 +103,7 @@ final class FeedPreview: ObservableObject {
+         if handoff?.detail.drama.id != drama.id { discardHandoff() }
+         let resume = resume.flatMap { $0.id == drama.id ? $0 : nil }
+         handoff?.resumeOnReturn = resume
+-        let quality = PlaybackQuality.normalize(UserDefaults.standard.string(forKey: "playbackQuality"))
++        let quality = PlaybackQuality.normalize(HongguoPaths.defaults.string(forKey: "playbackQuality"))
+         let owner = AccountService.shared.historyOwner
+         if let handoff, let returned = handoff.returned {
+             self.handoff = nil
+diff --git a/Sources/UI/LibraryView.swift b/Sources/UI/LibraryView.swift
+index 9e11ce0..406503d 100644
+--- a/Sources/UI/LibraryView.swift
++++ b/Sources/UI/LibraryView.swift
+@@ -7,8 +7,8 @@ struct LibraryView: View {
+     @EnvironmentObject private var library: LibraryStore
+     @Environment(\.scenePhase) private var phase
+     @ObservedObject private var account = AccountService.shared
+-    @AppStorage("libraryChannelOrder") private var savedOrder = ""
+-    @State private var section = LibraryChannel.order(UserDefaults.standard.string(forKey: "libraryChannelOrder") ?? "")[0]
++    @AppStorage("libraryChannelOrder", store: HongguoPaths.defaults) private var savedOrder = ""
++    @State private var section = LibraryChannel.order(HongguoPaths.defaults.string(forKey: "libraryChannelOrder") ?? "")[0]
+     @State private var page: CGFloat?
+     @State private var editing = false
+     @State private var ordering = false
+diff --git a/Sources/UI/MyView.swift b/Sources/UI/MyView.swift
+index 5fb85b7..80b815f 100644
+--- a/Sources/UI/MyView.swift
++++ b/Sources/UI/MyView.swift
+@@ -497,7 +497,7 @@ struct AboutView: View {
+         Form {
+             Section {
+                 HStack(spacing: 16) {
+-                    Image("BrandLogo")
++                    Image("BrandLogo", bundle: HongguoPaths.resourceBundle)
+                         .resizable()
+                         .scaledToFit()
+                         .frame(width: 60, height: 60)
+diff --git a/Sources/UI/RecentFeedFrames.swift b/Sources/UI/RecentFeedFrames.swift
+index d1160fc..042cbd3 100644
+--- a/Sources/UI/RecentFeedFrames.swift
++++ b/Sources/UI/RecentFeedFrames.swift
+@@ -60,7 +60,7 @@ final class RecentFeedFrames: ObservableObject {
+     private var output: AVPlayerItemVideoOutput?
+     private var memoryWarning: AnyCancellable?
+ 
+-    init(cacheDirectory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0],
++    init(cacheDirectory: URL = HongguoPaths.caches,
+          hotLimit: Int = 8 * 1024 * 1024, thumbnailLimit: Int = 4 * 1024 * 1024,
+          fileLimit: Int = 32 * 1024 * 1024) {
+         self.hotLimit = hotLimit
+diff --git a/Sources/UI/SleepTimer.swift b/Sources/UI/SleepTimer.swift
+index 67488b8..87a8892 100644
+--- a/Sources/UI/SleepTimer.swift
++++ b/Sources/UI/SleepTimer.swift
+@@ -84,7 +84,7 @@ final class SleepTimerController: ObservableObject {
+     @Published private(set) var remainingSeconds = 0
+     @Published var finishCurrentEpisodeAfterCountdown: Bool {
+         didSet {
+-            UserDefaults.standard.set(finishCurrentEpisodeAfterCountdown, forKey: Self.finishEpisodeKey)
++            HongguoPaths.defaults.set(finishCurrentEpisodeAfterCountdown, forKey: Self.finishEpisodeKey)
+             handleFinishPreferenceChanged()
+         }
+     }
+@@ -97,7 +97,7 @@ final class SleepTimerController: ObservableObject {
+     private var ticker: Task<Void, Never>?
+ 
+     init() {
+-        let defaults = UserDefaults.standard
++        let defaults = HongguoPaths.defaults
+         if defaults.object(forKey: Self.finishEpisodeKey) != nil {
+             finishCurrentEpisodeAfterCountdown = defaults.bool(forKey: Self.finishEpisodeKey)
+         } else {
+diff --git a/Sources/Updates/UpdateService.swift b/Sources/Updates/UpdateService.swift
+index f884bb6..35599e4 100644
+--- a/Sources/Updates/UpdateService.swift
++++ b/Sources/Updates/UpdateService.swift
+@@ -7,14 +7,14 @@ final class UpdateService: ObservableObject {
+     static let shared = UpdateService()
+     enum Phase { case idle, checking, current, available, unsupported, downloading, ready, failed }
+     @Published var route: UpdateRoute {
+-        didSet { UserDefaults.standard.set(route.rawValue, forKey: "updates.route") }
++        didSet { HongguoPaths.defaults.set(route.rawValue, forKey: "updates.route") }
+     }
+     @Published var checksOnLaunch: Bool {
+-        didSet { UserDefaults.standard.set(checksOnLaunch, forKey: "updates.checkOnLaunch") }
++        didSet { HongguoPaths.defaults.set(checksOnLaunch, forKey: "updates.checkOnLaunch") }
+     }
+     @Published var includeBeta: Bool {
+         didSet {
+-            UserDefaults.standard.set(includeBeta, forKey: "updates.includeBeta")
++            HongguoPaths.defaults.set(includeBeta, forKey: "updates.includeBeta")
+             if !includeBeta && manifestIsBeta && phase != .downloading {
+                 discardFile()
+                 manifest = nil; manifestIsBeta = false; usedRoute = nil; phase = .idle; message = Self.idleMessage
+@@ -55,9 +55,9 @@ final class UpdateService: ObservableObject {
+         currentBuild = Int(bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") ?? 0
+         let version = ProcessInfo.processInfo.operatingSystemVersion
+         systemVersion = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+-        route = UpdateRoute(rawValue: UserDefaults.standard.string(forKey: "updates.route") ?? "automatic") ?? .automatic
+-        checksOnLaunch = UserDefaults.standard.object(forKey: "updates.checkOnLaunch") as? Bool ?? true
+-        includeBeta = UserDefaults.standard.bool(forKey: "updates.includeBeta")
++        route = UpdateRoute(rawValue: HongguoPaths.defaults.string(forKey: "updates.route") ?? "automatic") ?? .automatic
++        checksOnLaunch = HongguoPaths.defaults.object(forKey: "updates.checkOnLaunch") as? Bool ?? true
++        includeBeta = HongguoPaths.defaults.bool(forKey: "updates.includeBeta")
+         directory = Self.cacheDirectory
+         // The updater owns this folder; partial or previous-launch downloads are never offered as verified.
+         if let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+@@ -182,10 +182,10 @@ final class UpdateService: ObservableObject {
+             if phase == .failed { phase = .idle; manifest = nil; usedRoute = nil; message = Self.idleMessage }
+             return nil
+         }
+-        return UserDefaults.standard.string(forKey: "updates.ignoredRelease") == Self.releaseKey(manifest) ? nil : manifest
++        return HongguoPaths.defaults.string(forKey: "updates.ignoredRelease") == Self.releaseKey(manifest) ? nil : manifest
+     }
+     /// Stops the launch prompt for this exact release; a manual check still offers it.
+-    func ignore(_ manifest: UpdateManifest) { UserDefaults.standard.set(Self.releaseKey(manifest), forKey: "updates.ignoredRelease") }
++    func ignore(_ manifest: UpdateManifest) { HongguoPaths.defaults.set(Self.releaseKey(manifest), forKey: "updates.ignoredRelease") }
+     private static func releaseKey(_ manifest: UpdateManifest) -> String { "\(manifest.version)+\(manifest.build)" }
+     func download() {
+         guard canDownload, let manifest else { return }

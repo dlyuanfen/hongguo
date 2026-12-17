@@ -1,0 +1,44 @@
+# 红果 Gnoix 插件
+
+红果短剧的 Gnoix 插件版，当前版本 **1.0.0**，基于上游
+[OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) v0.2.2
+（commit `cde7acb`，红果独立版，GPL-3.0-only）。
+
+下载 `hongguo.gnoixplugin` 导入 Gnoix 即可。更新在 Gnoix 插件管理里
+完成（manifest 的 updateURL 指向本仓库 raw `update.json`），
+不走上游全能签/IPA 通道。
+
+## 与上游的差异（只改这些，其余原样）
+
+- **底栏小房子导航**：底部导航整条取消。首页沉浸流里继续播放框
+  向左缩短，右侧同排一个小房子胶囊，两胶囊等高齐平、间隔约 1mm；
+  点小房子向上弹出首页 / 发现 / 片单 / 我的（带轻震动）。
+  首页右侧收藏 / 评论 / 选集整列去掉，由小房子替代。
+  其他 tab 根页小房子贴右下角；详情等二级页面不显示；
+  播放页原样不动，小房子被播放页盖住，返回主页再出现。
+- **插件化基础设施**：数据目录/缓存重定向到宿主给的插件目录
+  （上游 `Hongguo/…` 子目录整体落进去），偏好走独立
+  UserDefaults suite，协议签名 JS 与品牌资产从插件 framework 读取，
+  版本号读 framework Info.plist。
+- **更新源**：应用内更新禁用上游通道，改由 Gnoix 检查；
+  关于页保留上游出处链接与 GPL-3.0-only 许可。
+
+## 结构
+
+三个仓库平级：`Hongguo`（上游，apply 补丁后）、`Gnoix`
+（PluginKit）、本仓库。补丁链显式有序：
+
+1. `patches/Hongguo/PluginPaths.patch` — 路径/偏好/资源隔离 + 插件桥
+2. `patches/Hongguo/BottomNav.patch` — 小房子底栏
+3. `patches/Hongguo/UpdateSource.patch` — 更新源与关于页
+
+构建走 GitHub Actions（macOS runner，Xcode 27.2）：
+checkout 上游固定 commit → apply 三段补丁 → XcodeGen 生成工程 →
+编 `HongguoPlugin.framework` → 打包 `hongguo.gnoixplugin`
+（`scripts/package-plugin.sh`，内含校验断言）。
+
+## 许可
+
+GPL-3.0-only，与上游一致。`LICENSE` 为上游许可原文，
+framework 内随包带 `Licenses/`（GPL-3.0、ThirdPartyNotices、
+hongguo-web-MIT）。本仓库的补丁与脚手架代码同样以 GPL-3.0-only 发布。

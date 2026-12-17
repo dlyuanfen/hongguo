@@ -1,0 +1,238 @@
+diff --git a/Sources/UI/MyView.swift b/Sources/UI/MyView.swift
+index a007a5e..a33fcde 100644
+--- a/Sources/UI/MyView.swift
++++ b/Sources/UI/MyView.swift
+@@ -287,7 +287,7 @@ struct MyView: View {
+         if updates.hasPendingUpdate, let manifest = updates.manifest {
+             return "发现新版本 v\(manifest.version) · 版本与许可"
+         }
+-        return "红果独立版 v\(appShortVersion) · 检查更新"
++        return "红果插件 v\(HongguoPaths.version) · 检查更新"
+     }
+ 
+     @ViewBuilder
+@@ -315,7 +315,7 @@ struct MyView: View {
+                 .padding(.vertical, 4)
+                 .background(model.appearance.soft, in: Capsule())
+         } else {
+-            Text("v\(appShortVersion)")
++            Text("v\(HongguoPaths.version)")
+                 .font(.caption)
+                 .foregroundStyle(model.appearance.muted)
+         }
+@@ -463,37 +463,9 @@ private struct ContinueWatchingSurface: View {
+     }
+ }
+ 
+-/// 关于软件：品牌版本卡 + 检查更新与全能签源 / 启动查新 / 更新线路 + 开源许可。
++/// 关于软件（插件版）：品牌版本卡 + Gnoix 更新说明 + 开源许可。
+ struct AboutView: View {
+     @EnvironmentObject private var model: AppModel
+-    @ObservedObject private var updates = UpdateService.shared
+-
+-    private var updateSubtitle: String {
+-        switch updates.phase {
+-        case .checking:
+-            return "正在检查新版本…"
+-        case .downloading:
+-            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
+-            return "正在下载并校验更新包 \(pct)%"
+-        case .ready:
+-            if let manifest = updates.manifest {
+-                return "v\(manifest.version) 已校验就绪，点此导出到全能签"
+-            }
+-            return "安装包已校验就绪，点此导出"
+-        case .available:
+-            if let manifest = updates.manifest {
+-                return "发现新版 v\(manifest.version)，点此查看与下载"
+-            }
+-            return "发现新版本"
+-        case .current:
+-            return "当前已是最新版本"
+-        case .unsupported, .failed:
+-            return updates.message
+-        case .idle:
+-            return "检查新版本与全能签软件源"
+-        }
+-    }
+-
+     var body: some View {
+         Form {
+             Section {
+@@ -505,9 +477,9 @@ struct AboutView: View {
+                         .background(Color(hex: 0xFFF9F6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                         .accessibilityHidden(true)
+                     VStack(alignment: .leading, spacing: 5) {
+-                        Text("红果独立版")
++                        Text("红果")
+                             .font(.title3.bold())
+-                        Text("iOS \(appVersionText)")
++                        Text("Gnoix 插件 \(appVersionText)")
+                             .font(.subheadline)
+                             .foregroundStyle(.secondary)
+                     }
+@@ -516,9 +488,7 @@ struct AboutView: View {
+             }
+ 
+             Section {
+-                NavigationLink {
+-                    UpdateView()
+-                } label: {
++                Link(destination: URL(string: "https://github.com/dlyuanfen/hongguo-gnoix-plugin/releases")!) {
+                     HStack(spacing: 12) {
+                         Image(systemName: "arrow.down.app.fill")
+                             .font(.system(size: 15, weight: .semibold))
+@@ -526,72 +496,40 @@ struct AboutView: View {
+                             .frame(width: 30, height: 30)
+                             .background(model.appearance.accent.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                             .accessibilityHidden(true)
+-
+                         VStack(alignment: .leading, spacing: 2) {
+-                            Text("检查更新与全能签源")
++                            Text("检查更新")
+                                 .font(.body.weight(.medium))
+-                            Text(updateSubtitle)
++                                .foregroundStyle(model.appearance.ink)
++                            Text("插件版通过 Gnoix 检查更新，点此查看发布页")
+                                 .font(.caption)
+                                 .foregroundStyle(.secondary)
+                                 .lineLimit(1)
+                         }
+-
+                         Spacer(minLength: 6)
+-
+-                        if updates.phase == .checking {
+-                            ProgressView().controlSize(.small)
+-                        } else if updates.phase == .downloading {
+-                            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
+-                            Text("\(pct)%")
+-                                .font(.caption2.weight(.bold))
+-                                .foregroundStyle(model.appearance.accent)
+-                                .padding(.horizontal, 8)
+-                                .padding(.vertical, 3)
+-                                .background(model.appearance.soft, in: Capsule())
+-                        } else if updates.phase == .ready {
+-                            Text("导出")
+-                                .font(.caption2.weight(.bold))
+-                                .foregroundStyle(.white)
+-                                .padding(.horizontal, 8)
+-                                .padding(.vertical, 3)
+-                                .background(Color.green, in: Capsule())
+-                        } else if updates.hasPendingUpdate {
+-                            Text("NEW")
+-                                .font(.caption2.weight(.bold))
+-                                .foregroundStyle(.white)
+-                                .padding(.horizontal, 8)
+-                                .padding(.vertical, 3)
+-                                .background(model.appearance.accent, in: Capsule())
+-                        }
+                     }
+                     .padding(.vertical, 2)
+                 }
+                 .accessibilityIdentifier("about.updates")
+-
+-                Toggle("启动时检查更新", isOn: $updates.checksOnLaunch)
+-                    .accessibilityIdentifier("about.launchCheck")
+-
+-                Toggle("参与 Beta 版本更新", isOn: $updates.includeBeta)
+-                    .disabled(updates.busy)
+-                    .accessibilityIdentifier("about.betaUpdates")
+-
+-                Picker("更新线路", selection: $updates.route) {
+-                    ForEach(UpdateRoute.allCases) { route in
+-                        Text(route.title).tag(route)
+-                    }
+-                }
+-                .disabled(updates.busy)
+-                .accessibilityIdentifier("about.route")
+             } header: {
+                 Text("版本更新")
+             } footer: {
+-                Text("开启后每次启动静默检查新版本；自动线路依次尝试官方 GitHub、gh-proxy、ghfast 和 gh.monlor。")
++                Text("更新在 Gnoix 插件管理里完成，不走上游全能签/IPA 通道。")
+             }
+ 
+             Section {
++                Link(destination: URL(string: "https://github.com/dlyuanfen/hongguo-gnoix-plugin")!) {
++                    HStack {
++                        Text("插件仓库")
++                            .foregroundStyle(model.appearance.ink)
++                        Spacer()
++                        Text("dlyuanfen/hongguo-gnoix-plugin")
++                            .font(.caption)
++                            .foregroundStyle(model.appearance.muted)
++                    }
++                }
+                 Link(destination: URL(string: "https://github.com/OOIUa/hongguo-ios")!) {
+                     HStack {
+-                        Text("开源项目与发布页")
++                        Text("上游开源项目")
+                             .foregroundStyle(model.appearance.ink)
+                         Spacer()
+                         Text("OOIUa/hongguo-ios")
+@@ -613,7 +551,7 @@ struct AboutView: View {
+             } header: {
+                 Text("开源与许可")
+             } footer: {
+-                Text("本项目基于红果独立版 Android 移植，分发版本须保留开源许可与对应源码。仅支持前台观看，缓存可能被清理，不提供永久离线下载，未登录时的本地记录在卸载后移除。")
++                Text("本插件基于 OOIUA/hongguo-ios（红果独立版）改制，保留 GPL-3.0-only 许可与出处；分发版本须保留开源许可与对应源码。缓存可能被清理，不提供永久离线下载，未登录时的本地记录在卸载后移除。")
+             }
+         }
+         .scrollContentBackground(.hidden)
+@@ -625,11 +563,6 @@ struct AboutView: View {
+     }
+ }
+ 
+-private var appShortVersion: String {
+-    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+-}
+-
+ private var appVersionText: String {
+-    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+-    return "\(appShortVersion) (\(build))"
++    "\(HongguoPaths.version) (\(HongguoPaths.build))"
+ }
+diff --git a/Sources/Updates/UpdateService.swift b/Sources/Updates/UpdateService.swift
+index 35599e4..f4ea391 100644
+--- a/Sources/Updates/UpdateService.swift
++++ b/Sources/Updates/UpdateService.swift
+@@ -50,7 +50,7 @@ final class UpdateService: ObservableObject {
+         return !busy && verifiedFile == nil && UpdateRules.isNewer(version: manifest.version, build: manifest.build, currentVersion: currentVersion, currentBuild: currentBuild)
+             && UpdateRules.supports(manifest.minimumOSVersion, systemVersion: systemVersion)
+     }
+-    init(bundle: Bundle = .main) {
++    init(bundle: Bundle = HongguoPaths.resourceBundle) {
+         currentVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+         currentBuild = Int(bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") ?? 0
+         let version = ProcessInfo.processInfo.operatingSystemVersion
+@@ -65,6 +65,12 @@ final class UpdateService: ObservableObject {
+         }
+     }
+     func check() {
++        // 插件版不走上游全能签/IPA 更新通道：更新由 Gnoix 按
++        // manifest 的 raw update.json 检查，绝不能更新成上游原版。
++        phase = .current
++        message = "插件版通过 Gnoix 检查更新。"
++        return
++        // swiftlint:disable:next unreachable_code
+         guard !busy else { return }
+         discardFile()
+         manifest = nil; manifestIsBeta = false; usedRoute = nil; phase = .checking; message = "正在检查更新…"
+@@ -175,6 +181,8 @@ final class UpdateService: ObservableObject {
+     }
+     /// Quiet launch check: returns a newer, installable release the user has not ignored. Failures stay silent and leave the manual page idle.
+     func checkOnLaunch() async -> UpdateManifest? {
++        // 插件版启动不查上游更新（Gnoix 负责），避免与宿主提示重复。
++        return nil
+         guard checksOnLaunch, phase == .idle else { return nil }
+         check()
+         await operation?.value
+@@ -188,6 +196,8 @@ final class UpdateService: ObservableObject {
+     func ignore(_ manifest: UpdateManifest) { HongguoPaths.defaults.set(Self.releaseKey(manifest), forKey: "updates.ignoredRelease") }
+     private static func releaseKey(_ manifest: UpdateManifest) -> String { "\(manifest.version)+\(manifest.build)" }
+     func download() {
++        // 插件版不下载 IPA 更新包。
++        return
+         guard canDownload, let manifest else { return }
+         discardFile()
+         phase = .downloading; message = "正在下载并校验 IPA…"; progress = 0; receivedBytes = 0
