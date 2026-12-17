@@ -258,6 +258,39 @@ index a007a5e..269c4ed 100644
 -    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
 -    return "\(appShortVersion) (\(build))"
 -}
+diff --git a/Sources/UI/PlaybackSpeedControls.swift b/Sources/UI/PlaybackSpeedControls.swift
+index ff89868..f61dc1f 100644
+--- a/Sources/UI/PlaybackSpeedControls.swift
++++ b/Sources/UI/PlaybackSpeedControls.swift
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-3.0-only
+ import SwiftUI
++import UIKit
+ 
+ enum SpeedPopupStyle: String, CaseIterable {
+     case glass, ruler, side
+@@ -160,7 +161,7 @@ struct PlaybackSpeedControls: View {
+         }
+         .buttonStyle(.plain)
+         .onChange(of: draft) { value in
+-            if let value, scenePhase == .active { preview?(value) }
++            if let value, UIApplication.shared.applicationState == .active { preview?(value) }
+             else { cancelPreview?() }
+         }
+         .onChange(of: scenePhase) { phase in if phase != .active { cancelPreview?() } }
+@@ -368,10 +369,10 @@ struct PlaybackSpeedControls: View {
+                 state = rate(at: gesture, size: size)
+             }
+             .onEnded { gesture in
+-                if scenePhase == .active, let value = rate(at: gesture, size: size) { commit(value) }
++                if UIApplication.shared.applicationState == .active, let value = rate(at: gesture, size: size) { commit(value) }
+             }
+             .exclusively(before: SpatialTapGesture().onEnded { tap in
+-                guard style == .ruler, scenePhase == .active else { return }
++                guard style == .ruler, UIApplication.shared.applicationState == .active else { return }
+                 commit(rulerRate(offset: tap.location.x - size.width / 2))
+             })
+     }
 diff --git a/Sources/UI/PlayerMoreSheet.swift b/Sources/UI/PlayerMoreSheet.swift
 index df2ae3d..9c17abd 100644
 --- a/Sources/UI/PlayerMoreSheet.swift
@@ -590,10 +623,53 @@ index df2ae3d..9c17abd 100644
                                  customDurHours = h; customDurMinutes = m
                              } label: {
 diff --git a/Sources/UI/PlayerView.swift b/Sources/UI/PlayerView.swift
-index 2499464..c414583 100644
+index 2499464..3b79d10 100644
 --- a/Sources/UI/PlayerView.swift
 +++ b/Sources/UI/PlayerView.swift
-@@ -821,7 +821,7 @@ struct PlayerScreen: View {
+@@ -58,11 +58,13 @@ struct PlayerScreen: View {
+     private var playerPanelOpen: Bool { episodesVisible || speedsVisible || danmakuVisible || commentsVisible || detailVisible || moreVisible }
+     private var usingLevelControl: Bool { openLevel != nil || touchingLevel != nil }
+     private var showLevelControls: Bool {
+-        landscape && scenePhase == .active && !chromeHidden && !playerPanelOpen && !surface.pipActive && !surface.pipStarting
++        landscape && UIApplication.shared.applicationState == .active && !chromeHidden && !playerPanelOpen && !surface.pipActive && !surface.pipStarting
+             && !session.scrubbing && !verticalGestureActive && !dragging && !sliding
+     }
++    // 插件形态下 scenePhase 不是 .active（宿主场景，1.0.0 试播同因），
++    // 切集门控改看 applicationState，否则滑动下一集被静默吞掉。
+     private var canDragEpisode: Bool {
+-        scenePhase == .active && !touchLocked && !playerPanelOpen && !usingLevelControl && !surface.pipActive && !surface.pipStarting && !session.scrubbing
++        UIApplication.shared.applicationState == .active && !touchLocked && !playerPanelOpen && !usingLevelControl && !surface.pipActive && !surface.pipStarting && !session.scrubbing
+     }
+     private var loadingPhase: PlayerLoadingPhase { PlayerLoadingPhase(ticket: session.playID, rendered: session.rendered) }
+     private var showsLoading: Bool { (!session.switchedEpisode && !session.seamlessTransition) || loadingAllowedFor == loadingPhase }
+@@ -131,7 +133,7 @@ struct PlayerScreen: View {
+             .sheet(isPresented: $moreVisible) { moreSheet }
+             .sheet(isPresented: $detailVisible, onDismiss: detailClosed) { detailSheet }
+             .task {
+-                session.setSceneActive(scenePhase == .active)
++                session.setSceneActive(UIApplication.shared.applicationState == .active)
+                 surface.bind(session)
+                 surface.closedInBackground = {
+                     if !model.backgroundPlayback { session.suspend() }
+@@ -685,7 +687,7 @@ struct PlayerScreen: View {
+         guard dragging else { return }
+         dragging = false
+         withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { dragOffset = 0 }
+-        if scenePhase == .active || surface.pipActive || model.backgroundPlayback { session.releaseGesture() }
++        if UIApplication.shared.applicationState == .active || surface.pipActive || model.backgroundPlayback { session.releaseGesture() }
+     }
+ 
+     /// Programmatic changes slide in portrait and switch in place in landscape, comments, and PiP.
+@@ -728,7 +730,7 @@ struct PlayerScreen: View {
+             slideTarget = nil
+             sliding = false
+         }
+-        if (scenePhase != .active || UIApplication.shared.applicationState == .background) && !model.backgroundPlayback {
++        if UIApplication.shared.applicationState != .active && !model.backgroundPlayback {
+             session.suspend()
+         }
+     }
+@@ -821,7 +823,7 @@ struct PlayerScreen: View {
              PlayerSystemStatusView()
              Menu {
                  Picker("清晰度", selection: Binding(get: { model.playbackQuality }, set: { session.setQuality($0) })) {
