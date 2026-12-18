@@ -872,7 +872,7 @@ index 69c014b..6424eca 100644
 +
 +    private var customTimerRow: some View {
 +        let customActive: Bool = sleepTimer.customLabel != nil
-+        Button {
++        return Button {
 +            withAnimation(.easeInOut(duration: 0.18)) { subview = .timerCustom }
 +        } label: {
 +            HStack {
