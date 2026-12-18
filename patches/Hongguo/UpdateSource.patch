@@ -1,5 +1,31 @@
+diff --git a/Sources/Account/LocalReservations.swift b/Sources/Account/LocalReservations.swift
+index 650e358..0ee693c 100644
+--- a/Sources/Account/LocalReservations.swift
++++ b/Sources/Account/LocalReservations.swift
+@@ -7,7 +7,7 @@ import UserNotifications
+ final class LocalReservations: NSObject, ObservableObject {
+     static let shared = LocalReservations()
+     private static let reminderKey = "deviceReservations.reminders"
+-    private let disk = ReservationDisk(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++    private let disk = ReservationDisk(url: HongguoPaths.applicationSupport
+         .appendingPathComponent("Hongguo/device-reservations.json"))
+     @Published private(set) var entries: [DeviceReservation] = []
+     @Published private(set) var readFailed = false
+diff --git a/Sources/Core/OfflineArchive.swift b/Sources/Core/OfflineArchive.swift
+index 36589ae..c1cebc8 100644
+--- a/Sources/Core/OfflineArchive.swift
++++ b/Sources/Core/OfflineArchive.swift
+@@ -18,7 +18,7 @@ struct SavedEpisode: Identifiable, Codable, Sendable {
+ 
+ struct OfflineArchive: Sendable {
+     let root: URL
+-    static let library = OfflineArchive(root: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++    static let library = OfflineArchive(root: HongguoPaths.applicationSupport
+         .appendingPathComponent("DownloadedEpisodes-v1", isDirectory: true))
+ 
+     private func directory(_ entry: SavedEpisode) -> URL { root.appendingPathComponent(entry.id, isDirectory: true) }
 diff --git a/Sources/Networking/DramaAPI.swift b/Sources/Networking/DramaAPI.swift
-index 3d73b00..8cd433c 100644
+index 27b3d1c..11ead4d 100644
 --- a/Sources/Networking/DramaAPI.swift
 +++ b/Sources/Networking/DramaAPI.swift
 @@ -33,6 +33,10 @@ actor DramaAPI {
@@ -13,7 +39,7 @@ index 3d73b00..8cd433c 100644
      private var relatedCache: [String: [RelatedWork]] = [:]
      private var releaseCache: [String: String] = [:]
      private let suggestionWebID = UUID().uuidString.lowercased()
-@@ -367,8 +371,11 @@ actor DramaAPI {
+@@ -383,8 +387,11 @@ actor DramaAPI {
          let publicEpisode: (@Sendable () async throws -> VideoTrack)? = seriesID.map { seriesID in
              { @Sendable [session] in try await PublicEpisodeSource.track(seriesID: seriesID, episodeID: episodeID, session: session) }
          }
@@ -26,7 +52,7 @@ index 3d73b00..8cd433c 100644
                  identity: { try await self.freshPlaybackIdentity() },
                  singleTab: { identity in try await self.readSingleTabV5(episodeID: episodeID, identity: identity) },
                  singleV5: { identity in try await self.readSingleV5(episodeID: episodeID, identity: identity) },
-@@ -651,7 +658,11 @@ actor DramaAPI {
+@@ -667,7 +674,11 @@ actor DramaAPI {
      static let playbackHost = "api5-normal-sinfonlineb.fqnovel.com", playbackRetryHost = "api5-normal-hl.fqnovel.com"
      private static let tabVideoPath = "/reading/bookapi/video_tab/multi_video_model/v1/", postVideoPath = "/novel/player/multi_video_model/v1/"
  
@@ -39,7 +65,7 @@ index 3d73b00..8cd433c 100644
      func playbackTrack(routes: [PlaybackRoute] = DramaAPI.playbackRoutes, budget requestedBudget: TimeInterval = DramaAPI.playbackBudget,
                         now: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                         pause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(nanoseconds: 300_000_000) },
-@@ -666,6 +677,62 @@ actor DramaAPI {
+@@ -682,6 +693,62 @@ actor DramaAPI {
                         publicEpisode: (@Sendable () async throws -> VideoTrack)? = nil,
                         read: @escaping @Sendable (PlaybackRoute, RegisteredIdentity) async throws -> PlaybackRead,
                         use: @Sendable ([String: Any]) async throws -> VideoTrack) async throws -> VideoTrack {
@@ -102,7 +128,7 @@ index 3d73b00..8cd433c 100644
          let started = now()
          try Task.checkCancellation()
          guard requestedBudget > 0 else { throw HGError.message("播放取流超时，请稍后重试") }
-@@ -677,6 +744,9 @@ actor DramaAPI {
+@@ -693,6 +760,9 @@ actor DramaAPI {
              successfulPlaybackIdentity = playbackIdentityStore?.load()
          }
          let identityGeneration = playbackIdentityGeneration
@@ -112,7 +138,7 @@ index 3d73b00..8cd433c 100644
          let identity: RegisteredIdentity
          if let cached = successfulPlaybackIdentity { identity = cached }
          else { identity = try await newIdentity() }
-@@ -686,6 +756,7 @@ actor DramaAPI {
+@@ -702,6 +772,7 @@ actor DramaAPI {
          func recordFailure(_ error: Error) {
              if let transport = error as? URLError, [.networkConnectionLost, .cannotConnectToHost, .timedOut].contains(transport.code) {
                  transientFailure = transport
@@ -120,7 +146,7 @@ index 3d73b00..8cd433c 100644
              } else {
                  hardFailure = error
              }
-@@ -712,6 +783,7 @@ actor DramaAPI {
+@@ -728,6 +799,7 @@ actor DramaAPI {
                      switch try await optionalRead({ [identity] in try await reader(identity) }) {
                      case .empty:
                          receivedEmpty = true
@@ -128,7 +154,7 @@ index 3d73b00..8cd433c 100644
                          trace.append(label + "=0B")
                          if attempt < attempts, now() - started < budget {
                              try await optionalRead(pause)
-@@ -745,11 +817,11 @@ actor DramaAPI {
+@@ -761,11 +833,11 @@ actor DramaAPI {
          for route in routes {
              guard now() - started < budget else { break }
              try Task.checkCancellation()
@@ -142,7 +168,7 @@ index 3d73b00..8cd433c 100644
                  case .invalid: receivedInvalid = true; trace.append(label + "=invalid"); continue
                  case .model(let value): model = value
                  }
-@@ -980,6 +1052,35 @@ actor DramaAPI {
+@@ -996,6 +1068,35 @@ actor DramaAPI {
      struct PlaybackRoute: Sendable, Equatable { let post: Bool; let host: String }
      static let playbackRoutes = [PlaybackRoute(post: false, host: playbackHost), PlaybackRoute(post: true, host: playbackHost),
                                   PlaybackRoute(post: true, host: playbackRetryHost)]
@@ -261,19 +287,41 @@ index 0000000..b5fd05e
 +        return (added, rejected)
 +    }
 +}
+diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
+index bdf4466..0ea5d41 100644
+--- a/Sources/UI/DiscoveryViews.swift
++++ b/Sources/UI/DiscoveryViews.swift
+@@ -57,7 +57,7 @@ private struct HomeExposureEffect: ViewModifier {
+     var positions: [String: CGPoint] = [:]
+     @EnvironmentObject private var model: AppModel
+     @Environment(\.scenePhase) private var scenePhase
+-    @AppStorage("hasChosenTheme") private var hasChosenTheme = false
++    @AppStorage("hasChosenTheme", store: HongguoPaths.defaults) private var hasChosenTheme = false
+     @ObservedObject private var account = AccountService.shared
+ 
+     private struct Target: Equatable {
+@@ -67,7 +67,7 @@ private struct HomeExposureEffect: ViewModifier {
+     }
+ 
+     private var target: Target? {
+-        guard let pager, !ids.isEmpty, scenePhase == .active, hasChosenTheme,
++        guard let pager, !ids.isEmpty, UIApplication.shared.applicationState == .active, hasChosenTheme,
+               model.tabSelection.index == 0, model.playback == nil,
+               model.openingDramaID == nil, model.openError == nil,
+               account.guessOwner == pager.owner, account.guessHistoryKey == pager.historyKey else { return nil }
 diff --git a/Sources/UI/MyView.swift b/Sources/UI/MyView.swift
-index a007a5e..269c4ed 100644
+index 73f9311..a59ac73 100644
 --- a/Sources/UI/MyView.swift
 +++ b/Sources/UI/MyView.swift
-@@ -5,7 +5,6 @@ struct MyView: View {
-     @EnvironmentObject private var model: AppModel
+@@ -6,7 +6,6 @@ struct MyView: View {
      @EnvironmentObject private var library: LibraryStore
      @ObservedObject private var account = AccountService.shared
+     @ObservedObject private var localReservations = LocalReservations.shared
 -    @ObservedObject private var updates = UpdateService.shared
  
      private var visibleHistory: [LibraryEntry] {
          library.visibleHistory(owner: account.historyOwner, cloud: account.history)
-@@ -255,72 +254,11 @@ struct MyView: View {
+@@ -268,72 +267,11 @@ struct MyView: View {
                  }
              }
              .accessibilityIdentifier("my.settingsRow")
@@ -346,7 +394,7 @@ index a007a5e..269c4ed 100644
      private func menuRow<Trailing: View>(
          title: String,
          subtitle: String,
-@@ -462,174 +400,3 @@ private struct ContinueWatchingSurface: View {
+@@ -475,174 +413,3 @@ private struct ContinueWatchingSurface: View {
          .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
      }
  }
@@ -501,7 +549,7 @@ index a007a5e..269c4ed 100644
 -            } header: {
 -                Text("开源与许可")
 -            } footer: {
--                Text("本项目基于红果独立版 Android 移植，分发版本须保留开源许可与对应源码。仅支持前台观看，缓存可能被清理，不提供永久离线下载，未登录时的本地记录在卸载后移除。")
+-                Text("本项目基于红果独立版 Android 移植，分发版本须保留开源许可与对应源码。离线剧集独立于播放缓存，卸载会移除下载，未登录时的本地记录在卸载后移除。")
 -            }
 -        }
 -        .scrollContentBackground(.hidden)
@@ -555,10 +603,10 @@ index ff89868..f61dc1f 100644
              })
      }
 diff --git a/Sources/UI/PlayerMoreSheet.swift b/Sources/UI/PlayerMoreSheet.swift
-index df2ae3d..9c17abd 100644
+index 69c014b..00e3b24 100644
 --- a/Sources/UI/PlayerMoreSheet.swift
 +++ b/Sources/UI/PlayerMoreSheet.swift
-@@ -133,7 +133,7 @@ struct PlayerMoreSheet: View {
+@@ -134,7 +134,7 @@ struct PlayerMoreSheet: View {
      private let accent = Color(hex: 0xF08058)
      private let accentDeep = Color(hex: 0xD4522F)
      private let sheetBG = Color(hex: 0x18181C)
@@ -567,297 +615,87 @@ index df2ae3d..9c17abd 100644
  
      private func qualityHint(_ quality: String) -> String {
          switch PlaybackQuality.normalize(quality) {
-@@ -199,121 +199,136 @@ struct PlayerMoreSheet: View {
+@@ -206,6 +206,21 @@ struct PlayerMoreSheet: View {
                  .accessibilityLabel("关闭更多设置")
              }
  
--            // 3x2 Control-Center Pill Grid
--            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
--                actionTile(
--                    icon: "moon.zzz",
--                    title: sleepTimer.badgeText ?? "定时关闭",
--                    active: sleepTimer.isActive,
--                    id: "player.more.sleepTimer"
--                ) {
--                    withAnimation(.easeInOut(duration: 0.18)) { subview = .timer }
--                }
 +            actionTileGrid
- 
--                actionTile(
--                    icon: "headphones",
--                    title: model.backgroundPlayback ? "后台已开" : "后台播放",
--                    active: model.backgroundPlayback,
--                    id: "player.more.backgroundPlayback"
--                ) {
--                    model.backgroundPlayback.toggle()
--                    session.preferencesChanged()
--                    session.showNotice(model.backgroundPlayback ? "已开启后台播放（息屏/切后台继续听剧）" : "已关闭后台播放")
--                }
++
++            transferRow
++
 +            aspectModeCard
- 
--                actionTile(
--                    icon: pipActive ? "pip.exit" : "pip.enter",
--                    title: pipActive ? "退出小窗" : "小窗播放",
--                    active: pipActive,
--                    enabled: pipPossible,
--                    id: "player.more.pip"
--                ) {
--                    onDismiss()
--                    onTogglePiP()
--                }
++
 +            qualityCard
- 
--                actionTile(
--                    icon: "captions.bubble",
--                    title: "弹幕设置",
--                    active: false,
--                    showDot: model.danmaku.enabled,
--                    id: "player.more.danmakuSettings"
--                ) {
--                    withAnimation(.easeInOut(duration: 0.18)) { subview = .danmaku }
--                }
++
 +            speedCard
++
 +        }
 +    }
- 
--                actionTile(
--                    icon: "arrow.up.left.and.arrow.down.right",
--                    title: isPortrait ? (portraitImmersive ? "退出沉浸" : "竖屏沉浸") : "清屏播放",
--                    active: isPortrait && portraitImmersive,
--                    id: "player.more.cleanScreen"
--                ) {
--                    onDismiss()
--                    onCleanScreen()
--                }
++
++
 +    private var actionTileGrid: some View {
-+        // 3x2 Control-Center Pill Grid
-+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-+            actionTile(
-+                icon: "moon.zzz",
-+                title: sleepTimer.badgeText ?? "定时关闭",
-+                active: sleepTimer.isActive,
-+                id: "player.more.sleepTimer"
-+            ) {
-+                withAnimation(.easeInOut(duration: 0.18)) { subview = .timer }
-+            }
- 
--                actionTile(
--                    icon: "repeat",
--                    title: model.autoNext ? "自动连播" : "连播已关",
--                    active: model.autoNext,
--                    id: "player.more.autoNext"
--                ) {
--                    model.autoNext.toggle()
--                    session.preferencesChanged()
--                    session.showNotice(model.autoNext ? "已开启自动连播下一集" : "已关闭自动连播")
--                }
-+            actionTile(
-+                icon: "headphones",
-+                title: model.backgroundPlayback ? "后台已开" : "后台播放",
-+                active: model.backgroundPlayback,
-+                id: "player.more.backgroundPlayback"
-+            ) {
-+                model.backgroundPlayback.toggle()
-+                session.preferencesChanged()
-+                session.showNotice(model.backgroundPlayback ? "已开启后台播放（息屏/切后台继续听剧）" : "已关闭后台播放")
+             // 3x2 Control-Center Pill Grid
+             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                 actionTile(
+@@ -270,7 +285,9 @@ struct PlayerMoreSheet: View {
+                     session.showNotice(model.autoNext ? "已开启自动连播下一集" : "已关闭自动连播")
+                 }
              }
++    }
+ 
++    private var transferRow: some View {
+             HStack(spacing: 8) {
+                 PlayerTransferActions(session: session)
+                 AirPlayPicker()
+@@ -278,9 +295,9 @@ struct PlayerMoreSheet: View {
+                     .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                     .accessibilityIdentifier("player.more.airPlay")
+             }
++    }
  
 -            aspectModeCard
-+            actionTile(
-+                icon: pipActive ? "pip.exit" : "pip.enter",
-+                title: pipActive ? "退出小窗" : "小窗播放",
-+                active: pipActive,
-+                enabled: pipPossible,
-+                id: "player.more.pip"
-+            ) {
-+                onDismiss()
-+                onTogglePiP()
-+            }
- 
--            // Quality Grouped Card
--            VStack(alignment: .leading, spacing: 9) {
--                HStack {
--                    Text("清晰度")
--                        .font(.caption.weight(.medium))
--                        .foregroundStyle(.white.opacity(0.9))
--                    Spacer()
--                    Text(qualityHint(model.playbackQuality))
--                        .font(.caption2)
--                        .foregroundStyle(.white.opacity(0.5))
--                }
--                HStack(spacing: 4) {
--                    ForEach(qualityOrder, id: \.self) { quality in
--                        let selected = PlaybackQuality.normalize(model.playbackQuality) == quality
--                        Button {
--                            session.setQuality(quality)
--                        } label: {
--                            Text(qualityShortLabel(quality))
--                                .font(.caption.weight(selected ? .semibold : .regular))
--                                .foregroundStyle(selected ? .white : .white.opacity(0.72))
--                                .frame(maxWidth: .infinity)
--                                .frame(height: 32)
--                                .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
--                        }
--                        .buttonStyle(.plain)
--                        .accessibilityIdentifier("player.more.quality.\(quality.isEmpty ? "auto" : quality)")
--                    }
--                }
--                .padding(4)
--                .background(Color.black.opacity(0.34), in: RoundedRectangle(cornerRadius: 12))
--                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.06), lineWidth: 1))
-+            actionTile(
-+                icon: "captions.bubble",
-+                title: "弹幕设置",
-+                active: false,
-+                showDot: model.danmaku.enabled,
-+                id: "player.more.danmakuSettings"
-+            ) {
-+                withAnimation(.easeInOut(duration: 0.18)) { subview = .danmaku }
-             }
--            .padding(12)
--            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
--            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
- 
--            VStack(alignment: .leading, spacing: 8) {
--                PlaybackSpeedControls(speed: model.speed, accent: accent, identifier: "player.more.speed",
--                                      preview: session.previewSpeed, cancelPreview: session.cancelSpeedPreview,
--                                      commit: session.setSpeed)
--                Text("长按画面临时 \(PlaybackSpeed.label(session.holdSpeed))")
-+            actionTile(
-+                icon: "arrow.up.left.and.arrow.down.right",
-+                title: isPortrait ? (portraitImmersive ? "退出沉浸" : "竖屏沉浸") : "清屏播放",
-+                active: isPortrait && portraitImmersive,
-+                id: "player.more.cleanScreen"
-+            ) {
-+                onDismiss()
-+                onCleanScreen()
-+            }
-+
-+            actionTile(
-+                icon: "repeat",
-+                title: model.autoNext ? "自动连播" : "连播已关",
-+                active: model.autoNext,
-+                id: "player.more.autoNext"
-+            ) {
-+                model.autoNext.toggle()
-+                session.preferencesChanged()
-+                session.showNotice(model.autoNext ? "已开启自动连播下一集" : "已关闭自动连播")
-+            }
-+        }
-+    }
-+
+-
 +    private var qualityCard: some View {
-+        // Quality Grouped Card
-+        VStack(alignment: .leading, spacing: 9) {
-+            HStack {
-+                Text("清晰度")
-+                    .font(.caption.weight(.medium))
-+                    .foregroundStyle(.white.opacity(0.9))
-+                Spacer()
-+                Text(qualityHint(model.playbackQuality))
-                     .font(.caption2)
--                    .foregroundStyle(.white.opacity(0.55))
-+                    .foregroundStyle(.white.opacity(0.5))
-             }
--            .padding(12)
--            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
--            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
-+            HStack(spacing: 4) {
-+                ForEach(qualityOrder, id: \.self) { (quality: String) in
-+                    qualitySegment(quality, selected: PlaybackQuality.normalize(model.playbackQuality) == quality)
-+                }
-+            }
-+            .padding(4)
-+            .background(Color.black.opacity(0.34), in: RoundedRectangle(cornerRadius: 12))
-+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.06), lineWidth: 1))
-         }
-+        .padding(12)
-+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
+             // Quality Grouped Card
+             VStack(alignment: .leading, spacing: 9) {
+                 HStack {
+@@ -294,7 +311,7 @@ struct PlayerMoreSheet: View {
+                 }
+                 if !session.offlineOnly {
+                     HStack(spacing: 4) {
+-                        ForEach(qualityOrder, id: \.self) { quality in
++                        ForEach(qualityOrder, id: \.self) { (quality: String) in
+                             let selected = session.downloadedDefinition == nil && PlaybackQuality.normalize(model.playbackQuality) == quality
+                             Button {
+                                 session.setQuality(quality)
+@@ -319,7 +336,9 @@ struct PlayerMoreSheet: View {
+             .padding(12)
+             .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
+             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
 +    }
-+
+ 
 +    private var speedCard: some View {
-+        VStack(alignment: .leading, spacing: 8) {
-+            PlaybackSpeedControls(speed: model.speed, accent: accent, identifier: "player.more.speed",
-+                                  preview: session.previewSpeed, cancelPreview: session.cancelSpeedPreview,
-+                                  commit: session.setSpeed)
-+            Text("长按画面临时 \(PlaybackSpeed.label(session.holdSpeed))")
-+                .font(.caption2)
-+                .foregroundStyle(.white.opacity(0.55))
-+        }
-+        .padding(12)
-+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
-+    }
-+
-+    private func qualitySegment(_ quality: String, selected: Bool) -> some View {
-+        Button {
-+            session.setQuality(quality)
-+        } label: {
-+            Text(qualityShortLabel(quality))
-+                .font(.caption.weight(selected ? .semibold : .regular))
-+                .foregroundStyle(selected ? .white : .white.opacity(0.72))
-+                .frame(maxWidth: .infinity)
-+                .frame(height: 32)
-+                .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
-+        }
-+        .buttonStyle(.plain)
-+        .accessibilityIdentifier("player.more.quality.\(quality.isEmpty ? "auto" : quality)")
+             VStack(alignment: .leading, spacing: 8) {
+                 PlaybackSpeedControls(speed: model.speed, accent: accent, identifier: "player.more.speed",
+                                       preview: session.previewSpeed, cancelPreview: session.cancelSpeedPreview,
+@@ -331,7 +350,6 @@ struct PlayerMoreSheet: View {
+             .padding(12)
+             .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
+             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
+-        }
      }
  
      private var aspectModeCard: some View {
-@@ -322,23 +337,8 @@ struct PlayerMoreSheet: View {
-                 .font(.caption.weight(.medium))
-                 .foregroundStyle(.white.opacity(0.9))
+@@ -347,7 +365,7 @@ struct PlayerMoreSheet: View {
+                     .multilineTextAlignment(.trailing)
+             }
              HStack(spacing: 4) {
 -                ForEach(PlayerAspectMode.allCases, id: \.self) { mode in
--                    let selected = model.playerAspectMode == mode
--                    Button {
--                        if !selected { model.playerAspectMode = mode }
--                    } label: {
--                        Text(mode.label)
--                            .font(.caption.weight(selected ? .semibold : .regular))
--                            .foregroundStyle(selected ? .white : .white.opacity(0.72))
--                            .lineLimit(1)
--                            .minimumScaleFactor(0.8)
--                            .frame(maxWidth: .infinity, minHeight: 32)
--                            .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
--                            .contentShape(Rectangle())
--                    }
--                    .buttonStyle(.plain)
--                    .accessibilityAddTraits(selected ? .isSelected : [])
--                    .accessibilityIdentifier("player.more.aspect.\(mode.rawValue)")
 +                ForEach(PlayerAspectMode.allCases, id: \.self) { (mode: PlayerAspectMode) in
-+                    aspectSegment(mode, selected: model.playerAspectMode == mode)
-                 }
-             }
-             .padding(4)
-@@ -351,6 +351,24 @@ struct PlayerMoreSheet: View {
-         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
-     }
- 
-+    private func aspectSegment(_ mode: PlayerAspectMode, selected: Bool) -> some View {
-+        Button {
-+            if !selected { model.playerAspectMode = mode }
-+        } label: {
-+            Text(mode.label)
-+                .font(.caption.weight(selected ? .semibold : .regular))
-+                .foregroundStyle(selected ? .white : .white.opacity(0.72))
-+                .lineLimit(1)
-+                .minimumScaleFactor(0.8)
-+                .frame(maxWidth: .infinity, minHeight: 32)
-+                .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
-+                .contentShape(Rectangle())
-+        }
-+        .buttonStyle(.plain)
-+        .accessibilityAddTraits(selected ? .isSelected : [])
-+        .accessibilityIdentifier("player.more.aspect.\(mode.rawValue)")
-+    }
-+
-     private var headerSummary: String {
-         let base = "\(qualityShortLabel(model.playbackQuality)) · \(PlaybackSpeed.label(model.speed))"
-         if sleepTimer.isActive { return "\(base) · 定时" }
-@@ -429,15 +447,15 @@ struct PlayerMoreSheet: View {
+                     let selected = model.playerAspectMode == mode
+                     Button {
+                         if !selected { model.playerAspectMode = mode }
+@@ -453,15 +471,15 @@ struct PlayerMoreSheet: View {
                  timerRow(title: "播完本集关闭", subtitle: "当前集播放结束后自动暂停", selected: sleepTimer.mode == .endOfEpisode) {
                      sleepTimer.setEndOfEpisode()
                  }
@@ -876,7 +714,7 @@ index df2ae3d..9c17abd 100644
                  Button {
                      withAnimation(.easeInOut(duration: 0.18)) { subview = .timerCustom }
                  } label: {
-@@ -601,7 +619,7 @@ struct PlayerMoreSheet: View {
+@@ -625,7 +643,7 @@ struct PlayerMoreSheet: View {
                          }
                      }
                      HStack(spacing: 8) {
@@ -886,10 +724,10 @@ index df2ae3d..9c17abd 100644
                                  customDurHours = h; customDurMinutes = m
                              } label: {
 diff --git a/Sources/UI/PlayerView.swift b/Sources/UI/PlayerView.swift
-index 2499464..3b79d10 100644
+index a9e75a2..eb963d5 100644
 --- a/Sources/UI/PlayerView.swift
 +++ b/Sources/UI/PlayerView.swift
-@@ -58,11 +58,13 @@ struct PlayerScreen: View {
+@@ -59,11 +59,13 @@ struct PlayerScreen: View {
      private var playerPanelOpen: Bool { episodesVisible || speedsVisible || danmakuVisible || commentsVisible || detailVisible || moreVisible }
      private var usingLevelControl: Bool { openLevel != nil || touchingLevel != nil }
      private var showLevelControls: Bool {
@@ -905,7 +743,7 @@ index 2499464..3b79d10 100644
      }
      private var loadingPhase: PlayerLoadingPhase { PlayerLoadingPhase(ticket: session.playID, rendered: session.rendered) }
      private var showsLoading: Bool { (!session.switchedEpisode && !session.seamlessTransition) || loadingAllowedFor == loadingPhase }
-@@ -131,7 +133,7 @@ struct PlayerScreen: View {
+@@ -132,7 +134,7 @@ struct PlayerScreen: View {
              .sheet(isPresented: $moreVisible) { moreSheet }
              .sheet(isPresented: $detailVisible, onDismiss: detailClosed) { detailSheet }
              .task {
@@ -914,7 +752,16 @@ index 2499464..3b79d10 100644
                  surface.bind(session)
                  surface.closedInBackground = {
                      if !model.backgroundPlayback { session.suspend() }
-@@ -685,7 +687,7 @@ struct PlayerScreen: View {
+@@ -627,7 +629,7 @@ struct PlayerScreen: View {
+             Color.black
+             PlayerSurfaceView(surface: surface, aspectMode: effectiveAspectMode)
+             if effectiveAspectMode == .fit, !landscape, !commentsVisible, !surface.pipActive, !surface.pipStarting,
+-               scenePhase == .active, session.rendered, session.error == nil,
++               UIApplication.shared.applicationState == .active, session.rendered, session.error == nil,
+                session.videoSize.height > session.videoSize.width,
+                let player = session.player, let item = player.currentItem {
+                 PortraitVideoBackdrop(player: player, item: item, videoSize: session.videoSize,
+@@ -696,7 +698,7 @@ struct PlayerScreen: View {
          guard dragging else { return }
          dragging = false
          withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { dragOffset = 0 }
@@ -923,7 +770,7 @@ index 2499464..3b79d10 100644
      }
  
      /// Programmatic changes slide in portrait and switch in place in landscape, comments, and PiP.
-@@ -728,7 +730,7 @@ struct PlayerScreen: View {
+@@ -739,7 +741,7 @@ struct PlayerScreen: View {
              slideTarget = nil
              sliding = false
          }
@@ -932,17 +779,24 @@ index 2499464..3b79d10 100644
              session.suspend()
          }
      }
-@@ -821,7 +823,7 @@ struct PlayerScreen: View {
-             PlayerSystemStatusView()
-             Menu {
-                 Picker("清晰度", selection: Binding(get: { model.playbackQuality }, set: { session.setQuality($0) })) {
--                    ForEach(PlaybackQuality.options, id: \.self) { quality in
-+                    ForEach(PlaybackQuality.options, id: \.self) { (quality: String) in
-                         Text(PlaybackQuality.label(quality)).tag(quality)
-                     }
-                 }
+@@ -857,13 +859,13 @@ struct PlayerScreen: View {
+                 Menu {
+                     if session.downloadedDefinition != nil {
+                         Section("切换到在线播放") {
+-                            ForEach(PlaybackQuality.options, id: \.self) { quality in
++                            ForEach(PlaybackQuality.options, id: \.self) { (quality: String) in
+                                 Button(PlaybackQuality.label(quality)) { session.setQuality(quality) }
+                             }
+                         }
+                     } else {
+                         Picker("清晰度", selection: Binding(get: { model.playbackQuality }, set: { session.setQuality($0) })) {
+-                            ForEach(PlaybackQuality.options, id: \.self) { quality in
++                            ForEach(PlaybackQuality.options, id: \.self) { (quality: String) in
+                                 Text(PlaybackQuality.label(quality)).tag(quality)
+                             }
+                         }
 diff --git a/Sources/UI/SettingsView.swift b/Sources/UI/SettingsView.swift
-index 3e12d44..95d0ee9 100644
+index f21457a..748f3b1 100644
 --- a/Sources/UI/SettingsView.swift
 +++ b/Sources/UI/SettingsView.swift
 @@ -1,5 +1,6 @@
@@ -981,7 +835,7 @@ index 3e12d44..95d0ee9 100644
                          Text(PlaybackQuality.label(quality)).tag(quality)
                      }
                  }
-@@ -1215,3 +1229,181 @@ private struct CacheCategoryRow: View {
+@@ -1217,3 +1231,181 @@ private struct CacheCategoryRow: View {
          .padding(.vertical, 2)
      }
  }

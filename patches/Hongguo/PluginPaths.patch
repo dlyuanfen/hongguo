@@ -1,8 +1,8 @@
 diff --git a/Sources/Account/AccountService.swift b/Sources/Account/AccountService.swift
-index b898509..6fe9896 100644
+index 89c7a81..d1e5351 100644
 --- a/Sources/Account/AccountService.swift
 +++ b/Sources/Account/AccountService.swift
-@@ -52,7 +52,7 @@ private final class AccountTransport: NSObject, URLSessionTaskDelegate {
+@@ -53,7 +53,7 @@ private final class AccountTransport: NSObject, URLSessionTaskDelegate {
  private enum AccountVault {
      static let keyService = "com.ooiua.hongguo.ios.account-key"
      static var url: URL {
@@ -11,24 +11,21 @@ index b898509..6fe9896 100644
              .appendingPathComponent("Hongguo/account-v1.enc")
      }
      static func save(_ snapshot: AccountSnapshot) throws {
-@@ -109,9 +109,9 @@ final class AccountService: ObservableObject {
+@@ -111,7 +111,7 @@ final class AccountService: ObservableObject {
      @Published private(set) var favoriteBusyIDs = Set<String>()
      @Published private(set) var pendingProgressCount = 0
      @Published private(set) var lastSyncAt: Date?
--    @Published var progressUploadsEnabled = UserDefaults.standard.bool(forKey: "account.progressUploadsEnabled") {
-+    @Published var progressUploadsEnabled = HongguoPaths.defaults.bool(forKey: "account.progressUploadsEnabled") {
-         didSet {
--            UserDefaults.standard.set(progressUploadsEnabled, forKey: "account.progressUploadsEnabled")
-+            HongguoPaths.defaults.set(progressUploadsEnabled, forKey: "account.progressUploadsEnabled")
-             if !progressUploadsEnabled { cancelUploads(); pendingProgress = [:]; try? persist() }
-         }
-     }
+-    private let progressPreference = ProgressUploadPreference(defaults: .standard)
++    private let progressPreference = ProgressUploadPreference(defaults: HongguoPaths.defaults)
+     private let networkMonitor = NWPathMonitor()
+     private var appActive = false
+     private var networkAvailable: Bool?
 diff --git a/Sources/Account/AccountView.swift b/Sources/Account/AccountView.swift
-index ea2a4c4..666163b 100644
+index a4a4617..de8384d 100644
 --- a/Sources/Account/AccountView.swift
 +++ b/Sources/Account/AccountView.swift
-@@ -128,7 +128,7 @@ struct AccountView: View {
-             if !account.hasCredentials && !account.authenticated {
+@@ -140,7 +140,7 @@ struct AccountView: View {
+             } else if !account.hasCredentials && !account.authenticated {
                  Section {
                      VStack(spacing: 8) {
 -                        Image("BrandLogo").resizable().scaledToFit().frame(width: 56, height: 56).accessibilityHidden(true)
@@ -36,7 +33,7 @@ index ea2a4c4..666163b 100644
                          Text("登录红果账号").font(.title3.bold()).foregroundStyle(model.appearance.ink)
                          Text("登录后可同步收藏、观看历史、点赞与预约").font(.footnote).foregroundStyle(model.appearance.muted)
                          if account.busy { ProgressView().padding(.top, 4) }
-@@ -373,8 +373,8 @@ final class WebLoginModel: ObservableObject {
+@@ -399,8 +399,8 @@ final class WebLoginModel: ObservableObject {
      /// Persisted before each request, so cancelling, changing the number or restarting cannot send early.
      private static let retryKey = "smsRetryAt"
      private var retryAt: Date {
@@ -47,12 +44,35 @@ index ea2a4c4..666163b 100644
      }
  
      init() { startSMSCountdown() }
+diff --git a/Sources/Account/LocalReservations.swift b/Sources/Account/LocalReservations.swift
+index 281194c..650e358 100644
+--- a/Sources/Account/LocalReservations.swift
++++ b/Sources/Account/LocalReservations.swift
+@@ -12,7 +12,7 @@ final class LocalReservations: NSObject, ObservableObject {
+     @Published private(set) var entries: [DeviceReservation] = []
+     @Published private(set) var readFailed = false
+     @Published private(set) var refreshing = false
+-    @Published private(set) var remindersEnabled = UserDefaults.standard.bool(forKey: LocalReservations.reminderKey)
++    @Published private(set) var remindersEnabled = HongguoPaths.defaults.bool(forKey: LocalReservations.reminderKey)
+     @Published private(set) var requestingPermission = false
+     @Published var message: String?
+     @Published var showReservations = false
+@@ -80,7 +80,7 @@ final class LocalReservations: NSObject, ObservableObject {
+             cancelReminders(for: entries)
+         }
+         remindersEnabled = enabled
+-        UserDefaults.standard.set(enabled, forKey: Self.reminderKey)
++        HongguoPaths.defaults.set(enabled, forKey: Self.reminderKey)
+     }
+ 
+     private func cancelReminders(for records: [DeviceReservation]) {
 diff --git a/Sources/App/HongguoApp.swift b/Sources/App/HongguoApp.swift
-index b19c6cd..0dfedac 100644
+index 4ef6d80..b6b5353 100644
 --- a/Sources/App/HongguoApp.swift
 +++ b/Sources/App/HongguoApp.swift
-@@ -1,22 +1,16 @@
+@@ -1,26 +1,19 @@
  import SwiftUI
+-import UserNotifications
  
 -@main
 -struct HongguoApp: App {
@@ -61,13 +81,19 @@ index b19c6cd..0dfedac 100644
 -    @StateObject private var model = AppModel()
 -    @StateObject private var library = LibraryStore.shared
 -    /// The default cache is small; covers are preloaded into it, and are about 50 KB each.
--    init() { URLCache.shared = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024) }
+-    init() {
+-        URLCache.shared = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024)
+-        UNUserNotificationCenter.current().delegate = LocalReservations.shared
+-    }
 -    var body: some Scene { WindowGroup { RootView().environmentObject(model).environmentObject(library) } }
 -}
 +// 插件形态没有 @main 场景：入口在 HongguoPluginBridge.makeRootView()，
-+/// 宿主 Gnoix 提供窗口与 AppDelegate。方向锁改走
-+/// InterfaceOrientationLock 的 scene.requestGeometryUpdate，
-+/// 是否生效取决于宿主声明的方向（未经手机验证）。
++// 宿主 Gnoix 提供窗口与 AppDelegate。方向锁改走
++// InterfaceOrientationLock 的 scene.requestGeometryUpdate，
++// 是否生效取决于宿主声明的方向（未经手机验证）。
++// 本机预约的通知 delegate 上游在 App init 里设置；插件内不抢宿主的
++// UNUserNotificationCenter delegate，通知仍由系统投递，点击跳转
++// 归宿主处理（通知权限也归宿主，见交接说明）。
  
  struct RootView: View {
      @EnvironmentObject private var model: AppModel
@@ -78,7 +104,7 @@ index b19c6cd..0dfedac 100644
 +    @AppStorage("hasChosenTheme", store: HongguoPaths.defaults) private var hasChosenTheme = false
      @State private var welcomeVisible = false
      @State private var pendingTheme = AppTheme.immersive
- 
+     @ObservedObject private var reservations = LocalReservations.shared
 diff --git a/Sources/App/HongguoPluginBridge.swift b/Sources/App/HongguoPluginBridge.swift
 new file mode 100644
 index 0000000..44a4bce
@@ -333,7 +359,7 @@ index a11f6f5..8fa4e31 100644
                  throw HGError.message("本机协议资源缺失，请重新安装")
              }
 diff --git a/Sources/Networking/RecommendationHistory.swift b/Sources/Networking/RecommendationHistory.swift
-index dea3b6c..15eaf37 100644
+index ff3d94c..528ec52 100644
 --- a/Sources/Networking/RecommendationHistory.swift
 +++ b/Sources/Networking/RecommendationHistory.swift
 @@ -33,7 +33,7 @@ actor RecommendationHistory {
@@ -359,10 +385,10 @@ index 36a89d8..eab1266 100644
                let runtime = JSContext() else { throw HGError.message("本机播放协议资源缺失") }
          let random: @convention(block) (Int) -> String = { count in
 diff --git a/Sources/UI/AppModel.swift b/Sources/UI/AppModel.swift
-index ef4de9c..53e9904 100644
+index 5188975..0956bb3 100644
 --- a/Sources/UI/AppModel.swift
 +++ b/Sources/UI/AppModel.swift
-@@ -79,42 +79,42 @@ final class TabSelection: ObservableObject {
+@@ -80,42 +80,42 @@ final class TabSelection: ObservableObject {
  
  @MainActor
  final class AppModel: ObservableObject {
@@ -420,7 +446,7 @@ index ef4de9c..53e9904 100644
      }
      let tabSelection = TabSelection()
      @Published var systemDark = UITraitCollection.current.userInterfaceStyle == .dark
-@@ -162,7 +162,7 @@ final class AppModel: ObservableObject {
+@@ -163,7 +163,7 @@ final class AppModel: ObservableObject {
      }
  
      init() {
@@ -430,10 +456,10 @@ index ef4de9c..53e9904 100644
          // The old switch 深色模式时自动切换 meant following the system.
          appearanceMode = defaults.string(forKey: "appearanceMode").flatMap(AppearanceMode.init) ?? (defaults.bool(forKey: "followSystemDark") ? .system : nil)
 diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
-index dc00d3c..dc88bd6 100644
+index cace007..0b870f4 100644
 --- a/Sources/UI/DiscoveryViews.swift
 +++ b/Sources/UI/DiscoveryViews.swift
-@@ -155,7 +155,7 @@ struct HomeView: View {
+@@ -205,7 +205,7 @@ struct HomeView: View {
      private var classicHome: some View {
          CatalogColumns(spacing: 22) {
              HStack(spacing: 10) {
@@ -471,10 +497,10 @@ index 9e11ce0..406503d 100644
      @State private var editing = false
      @State private var ordering = false
 diff --git a/Sources/UI/MyView.swift b/Sources/UI/MyView.swift
-index 5fb85b7..80b815f 100644
+index df88aef..10b218a 100644
 --- a/Sources/UI/MyView.swift
 +++ b/Sources/UI/MyView.swift
-@@ -497,7 +497,7 @@ struct AboutView: View {
+@@ -510,7 +510,7 @@ struct AboutView: View {
          Form {
              Section {
                  HStack(spacing: 16) {
@@ -483,11 +509,24 @@ index 5fb85b7..80b815f 100644
                          .resizable()
                          .scaledToFit()
                          .frame(width: 60, height: 60)
+diff --git a/Sources/UI/OfflineDownloads.swift b/Sources/UI/OfflineDownloads.swift
+index 75f5ad6..46314a6 100644
+--- a/Sources/UI/OfflineDownloads.swift
++++ b/Sources/UI/OfflineDownloads.swift
+@@ -150,7 +150,7 @@ private struct EpisodeDownloadPicker: View {
+     @ObservedObject private var store = DownloadLibrary.shared
+     @Environment(\.dismiss) private var dismiss
+     @State private var selection = Set<String>()
+-    @AppStorage("offline.quality") private var quality = ""
++    @AppStorage("offline.quality", store: HongguoPaths.defaults) private var quality = ""
+     private var available: [Episode] {
+         let taken = Set(store.saved.map(\.id) + store.jobs.map(\.id))
+         return detail.episodes.filter { !taken.contains(SavedEpisode.key(detail.drama.id, $0.id)) }
 diff --git a/Sources/UI/RecentFeedFrames.swift b/Sources/UI/RecentFeedFrames.swift
-index d1160fc..042cbd3 100644
+index 8d4f257..b55f70a 100644
 --- a/Sources/UI/RecentFeedFrames.swift
 +++ b/Sources/UI/RecentFeedFrames.swift
-@@ -60,7 +60,7 @@ final class RecentFeedFrames: ObservableObject {
+@@ -69,7 +69,7 @@ final class RecentFeedFrames: ObservableObject {
      private var output: AVPlayerItemVideoOutput?
      private var memoryWarning: AnyCancellable?
  
