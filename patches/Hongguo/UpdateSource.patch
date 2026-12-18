@@ -603,7 +603,7 @@ index ff89868..f61dc1f 100644
              })
      }
 diff --git a/Sources/UI/PlayerMoreSheet.swift b/Sources/UI/PlayerMoreSheet.swift
-index 69c014b..00e3b24 100644
+index 69c014b..6424eca 100644
 --- a/Sources/UI/PlayerMoreSheet.swift
 +++ b/Sources/UI/PlayerMoreSheet.swift
 @@ -134,7 +134,7 @@ struct PlayerMoreSheet: View {
@@ -659,16 +659,31 @@ index 69c014b..00e3b24 100644
              // Quality Grouped Card
              VStack(alignment: .leading, spacing: 9) {
                  HStack {
-@@ -294,7 +311,7 @@ struct PlayerMoreSheet: View {
+@@ -294,21 +311,8 @@ struct PlayerMoreSheet: View {
                  }
                  if !session.offlineOnly {
                      HStack(spacing: 4) {
 -                        ForEach(qualityOrder, id: \.self) { quality in
+-                            let selected = session.downloadedDefinition == nil && PlaybackQuality.normalize(model.playbackQuality) == quality
+-                            Button {
+-                                session.setQuality(quality)
+-                            } label: {
+-                                Text(qualityShortLabel(quality))
+-                                    .font(.caption.weight(selected ? .semibold : .regular))
+-                                    .foregroundStyle(selected ? .white : .white.opacity(0.72))
+-                                    .frame(maxWidth: .infinity)
+-                                    .frame(height: 32)
+-                                    .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
+-                            }
+-                            .buttonStyle(.plain)
+-                            .accessibilityAddTraits(selected ? .isSelected : [])
+-                            .accessibilityIdentifier("player.more.quality.\(quality.isEmpty ? "auto" : quality)")
 +                        ForEach(qualityOrder, id: \.self) { (quality: String) in
-                             let selected = session.downloadedDefinition == nil && PlaybackQuality.normalize(model.playbackQuality) == quality
-                             Button {
-                                 session.setQuality(quality)
-@@ -319,7 +336,9 @@ struct PlayerMoreSheet: View {
++                            qualitySegment(quality)
+                         }
+                     }
+                     .padding(4)
+@@ -319,7 +323,9 @@ struct PlayerMoreSheet: View {
              .padding(12)
              .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
              .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
@@ -678,7 +693,7 @@ index 69c014b..00e3b24 100644
              VStack(alignment: .leading, spacing: 8) {
                  PlaybackSpeedControls(speed: model.speed, accent: accent, identifier: "player.more.speed",
                                        preview: session.previewSpeed, cancelPreview: session.cancelSpeedPreview,
-@@ -331,7 +350,6 @@ struct PlayerMoreSheet: View {
+@@ -331,7 +337,6 @@ struct PlayerMoreSheet: View {
              .padding(12)
              .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
              .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
@@ -686,43 +701,304 @@ index 69c014b..00e3b24 100644
      }
  
      private var aspectModeCard: some View {
-@@ -347,7 +365,7 @@ struct PlayerMoreSheet: View {
+@@ -347,23 +352,8 @@ struct PlayerMoreSheet: View {
                      .multilineTextAlignment(.trailing)
              }
              HStack(spacing: 4) {
 -                ForEach(PlayerAspectMode.allCases, id: \.self) { mode in
+-                    let selected = model.playerAspectMode == mode
+-                    Button {
+-                        if !selected { model.playerAspectMode = mode }
+-                    } label: {
+-                        Text(mode.label)
+-                            .font(.caption.weight(selected ? .semibold : .regular))
+-                            .foregroundStyle(selected ? .white : .white.opacity(0.72))
+-                            .lineLimit(2)
+-                            .minimumScaleFactor(0.8)
+-                            .frame(maxWidth: .infinity, minHeight: 32)
+-                            .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
+-                            .contentShape(Rectangle())
+-                    }
+-                    .buttonStyle(.plain)
+-                    .accessibilityAddTraits(selected ? .isSelected : [])
+-                    .accessibilityIdentifier("player.more.aspect.\(mode.rawValue)")
 +                ForEach(PlayerAspectMode.allCases, id: \.self) { (mode: PlayerAspectMode) in
-                     let selected = model.playerAspectMode == mode
-                     Button {
-                         if !selected { model.playerAspectMode = mode }
-@@ -453,15 +471,15 @@ struct PlayerMoreSheet: View {
++                    aspectSegment(mode)
+                 }
+             }
+             .padding(4)
+@@ -375,6 +365,49 @@ struct PlayerMoreSheet: View {
+         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
+     }
+ 
++    private func qualitySegment(_ quality: String) -> some View {
++        let selected: Bool = session.downloadedDefinition == nil && PlaybackQuality.normalize(model.playbackQuality) == quality
++        let label: String = qualityShortLabel(quality)
++        let weight: Font.Weight = selected ? .semibold : .regular
++        let fg: Color = selected ? .white : .white.opacity(0.72)
++        let identifier: String = "player.more.quality.\(quality.isEmpty ? "auto" : quality)"
++        return Button {
++            session.setQuality(quality)
++        } label: {
++            Text(label)
++                .font(.caption.weight(weight))
++                .foregroundStyle(fg)
++                .frame(maxWidth: .infinity)
++                .frame(height: 32)
++                .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
++        }
++        .buttonStyle(.plain)
++        .accessibilityAddTraits(selected ? .isSelected : [])
++        .accessibilityIdentifier(identifier)
++    }
++
++    private func aspectSegment(_ mode: PlayerAspectMode) -> some View {
++        let selected: Bool = model.playerAspectMode == mode
++        let weight: Font.Weight = selected ? .semibold : .regular
++        let fg: Color = selected ? .white : .white.opacity(0.72)
++        let identifier: String = "player.more.aspect.\(mode.rawValue)"
++        return Button {
++            if !selected { model.playerAspectMode = mode }
++        } label: {
++            Text(mode.label)
++                .font(.caption.weight(weight))
++                .foregroundStyle(fg)
++                .lineLimit(2)
++                .minimumScaleFactor(0.8)
++                .frame(maxWidth: .infinity, minHeight: 32)
++                .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
++                .contentShape(Rectangle())
++        }
++        .buttonStyle(.plain)
++        .accessibilityAddTraits(selected ? .isSelected : [])
++        .accessibilityIdentifier(identifier)
++    }
++
+     private var headerSummary: String {
+         let base = "\(session.qualityLabel) · \(PlaybackSpeed.label(model.speed))"
+         if sleepTimer.isActive { return "\(base) · 定时" }
+@@ -399,12 +432,12 @@ struct PlayerMoreSheet: View {
+                         .lineLimit(1)
+                         .minimumScaleFactor(0.85)
+                 }
+-                .foregroundStyle(active ? accent : Color.white.opacity(enabled ? 0.88 : 0.35))
++                .foregroundStyle(actionTileForeground(active: active, enabled: enabled))
+                 .frame(maxWidth: .infinity)
+                 .frame(height: 44)
+                 .padding(.horizontal, 6)
+-                .background(active ? accent.opacity(0.18) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(active ? accent.opacity(0.42) : Color.white.opacity(0.08), lineWidth: 1))
++                .background(actionTileBackground(active: active), in: RoundedRectangle(cornerRadius: 12))
++                .overlay(RoundedRectangle(cornerRadius: 12).stroke(actionTileBorder(active: active), lineWidth: 1))
+ 
+                 if showDot {
+                     Circle()
+@@ -419,6 +452,19 @@ struct PlayerMoreSheet: View {
+         .accessibilityIdentifier(id)
+     }
+ 
++    private func actionTileForeground(active: Bool, enabled: Bool) -> Color {
++        if active { return accent }
++        return Color.white.opacity(enabled ? 0.88 : 0.35)
++    }
++
++    private func actionTileBackground(active: Bool) -> Color {
++        active ? accent.opacity(0.18) : Color.white.opacity(0.06)
++    }
++
++    private func actionTileBorder(active: Bool) -> Color {
++        active ? accent.opacity(0.42) : Color.white.opacity(0.08)
++    }
++
+     // MARK: - Sleep Timer Subview
+ 
+     private var timerContent: some View {
+@@ -453,74 +499,89 @@ struct PlayerMoreSheet: View {
                  timerRow(title: "播完本集关闭", subtitle: "当前集播放结束后自动暂停", selected: sleepTimer.mode == .endOfEpisode) {
                      sleepTimer.setEndOfEpisode()
                  }
 -                ForEach(SleepTimerRules.presetMinutes, id: \.self) { mins in
-+                ForEach(SleepTimerRules.presetMinutes, id: \.self) { (mins: Int) in
-                     Divider().overlay(Color.white.opacity(0.08))
+-                    Divider().overlay(Color.white.opacity(0.08))
 -                    let desc = mins == 15 ? "适合午休或睡前小听一会" : (mins == 30 ? "睡前推荐时长" : "完整连播约 20～30 集")
-+                    let desc: String = mins == 15 ? "适合午休或睡前小听一会" : (mins == 30 ? "睡前推荐时长" : "完整连播约 20～30 集")
-                     timerRow(title: "\(mins) 分钟", subtitle: desc, selected: sleepTimer.activePresetMinutes == mins) {
-                         sleepTimer.setPresetMinutes(mins)
-                     }
+-                    timerRow(title: "\(mins) 分钟", subtitle: desc, selected: sleepTimer.activePresetMinutes == mins) {
+-                        sleepTimer.setPresetMinutes(mins)
+-                    }
++                ForEach(SleepTimerRules.presetMinutes, id: \.self) { (mins: Int) in
++                    timerPresetRow(mins)
                  }
                  Divider().overlay(Color.white.opacity(0.08))
 -                let customActive = sleepTimer.customLabel != nil
-+                let customActive: Bool = sleepTimer.customLabel != nil
-                 Button {
-                     withAnimation(.easeInOut(duration: 0.18)) { subview = .timerCustom }
-                 } label: {
-@@ -625,7 +643,7 @@ struct PlayerMoreSheet: View {
+-                Button {
+-                    withAnimation(.easeInOut(duration: 0.18)) { subview = .timerCustom }
+-                } label: {
+-                    HStack {
+-                        VStack(alignment: .leading, spacing: 2) {
+-                            Text("自定义关闭时间")
+-                                .font(.subheadline.weight(customActive ? .semibold : .medium))
+-                                .foregroundStyle(customActive ? accent : .white.opacity(0.92))
+-                            Text(customActive ? "已设定：\(sleepTimer.customLabel ?? "")（剩余 \(SleepTimerRules.formatCountdown(sleepTimer.remainingSeconds))）" : "自由选择倒计时长或指定时刻")
+-                                .font(.caption2.monospacedDigit())
+-                                .foregroundStyle(customActive ? accent.opacity(0.85) : .white.opacity(0.48))
+-                        }
+-                        Spacer()
+-                        HStack(spacing: 4) {
+-                            Text(customActive ? (sleepTimer.customLabel ?? "") : "去设置")
+-                                .font(.caption.monospacedDigit())
+-                            Image(systemName: "chevron.right").font(.caption2.weight(.bold))
+-                        }
+-                        .foregroundStyle(customActive ? accent : .white.opacity(0.48))
+-                    }
+-                    .padding(.horizontal, 14)
+-                    .padding(.vertical, 10)
+-                    .contentShape(Rectangle())
+-                }
+-                .buttonStyle(.plain)
+-                .accessibilityIdentifier("player.sleepTimer.custom")
++                customTimerRow
+             }
+             .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
+             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
+ 
+-            // Finish current episode after countdown toggle card
+-            HStack(spacing: 12) {
++            finishEpisodeCard
++
++            Text("到时或播完本集后自动暂停并保存当前进度；若开启了「后台播放」会同步停止音频。")
++                .font(.caption2)
++                .foregroundStyle(.white.opacity(0.45))
++                .padding(.horizontal, 4)
++        }
++    }
++
++    private var customTimerRow: some View {
++        let customActive: Bool = sleepTimer.customLabel != nil
++        Button {
++            withAnimation(.easeInOut(duration: 0.18)) { subview = .timerCustom }
++        } label: {
++            HStack {
+                 VStack(alignment: .leading, spacing: 2) {
+-                    Text("计时结束播完当前集再关闭")
+-                        .font(.subheadline.weight(.medium))
+-                        .foregroundStyle(.white.opacity(0.92))
+-                    Text(sleepTimer.mode == .endOfEpisode
+-                         ? "当前已选「播完本集关闭」，无需叠加"
+-                         : (sleepTimer.finishCurrentEpisodeAfterCountdown ? "倒计时归零后，等该集播完再自动暂停" : "倒计时归零后立即暂停播放"))
+-                        .font(.caption2)
+-                        .foregroundStyle(.white.opacity(0.5))
++                    Text("自定义关闭时间")
++                        .font(.subheadline.weight(customActive ? .semibold : .medium))
++                        .foregroundStyle(customActive ? accent : .white.opacity(0.92))
++                    Text(customActive ? "已设定：\(sleepTimer.customLabel ?? "")（剩余 \(SleepTimerRules.formatCountdown(sleepTimer.remainingSeconds))）" : "自由选择倒计时长或指定时刻")
++                        .font(.caption2.monospacedDigit())
++                        .foregroundStyle(customActive ? accent.opacity(0.85) : .white.opacity(0.48))
+                 }
+                 Spacer()
+-                Toggle("", isOn: $sleepTimer.finishCurrentEpisodeAfterCountdown)
+-                    .labelsHidden()
+-                    .tint(accent)
+-                    .fixedSize()
+-                    .accessibilityIdentifier("player.sleepTimer.finishEpisode")
++                HStack(spacing: 4) {
++                    Text(customActive ? (sleepTimer.customLabel ?? "") : "去设置")
++                        .font(.caption.monospacedDigit())
++                    Image(systemName: "chevron.right").font(.caption2.weight(.bold))
++                }
++                .foregroundStyle(customActive ? accent : .white.opacity(0.48))
+             }
+             .padding(.horizontal, 14)
+-            .padding(.vertical, 11)
+-            .opacity(sleepTimer.mode == .endOfEpisode ? 0.45 : 1)
+-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
+-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
++            .padding(.vertical, 10)
++            .contentShape(Rectangle())
++        }
++        .buttonStyle(.plain)
++        .accessibilityIdentifier("player.sleepTimer.custom")
++    }
+ 
+-            Text("到时或播完本集后自动暂停并保存当前进度；若开启了「后台播放」会同步停止音频。")
+-                .font(.caption2)
+-                .foregroundStyle(.white.opacity(0.45))
+-                .padding(.horizontal, 4)
++    private var finishEpisodeCard: some View {
++        // Finish current episode after countdown toggle card
++        HStack(spacing: 12) {
++            VStack(alignment: .leading, spacing: 2) {
++                Text("计时结束播完当前集再关闭")
++                    .font(.subheadline.weight(.medium))
++                    .foregroundStyle(.white.opacity(0.92))
++                Text(sleepTimer.mode == .endOfEpisode
++                     ? "当前已选「播完本集关闭」，无需叠加"
++                     : (sleepTimer.finishCurrentEpisodeAfterCountdown ? "倒计时归零后，等该集播完再自动暂停" : "倒计时归零后立即暂停播放"))
++                    .font(.caption2)
++                    .foregroundStyle(.white.opacity(0.5))
++            }
++            Spacer()
++            Toggle("", isOn: $sleepTimer.finishCurrentEpisodeAfterCountdown)
++                .labelsHidden()
++                .tint(accent)
++                .fixedSize()
++                .accessibilityIdentifier("player.sleepTimer.finishEpisode")
++        }
++        .padding(.horizontal, 14)
++        .padding(.vertical, 11)
++        .opacity(sleepTimer.mode == .endOfEpisode ? 0.45 : 1)
++        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
++        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
++    }
++
++    private func timerPresetRow(_ mins: Int) -> some View {
++        let desc: String = mins == 15 ? "适合午休或睡前小听一会" : (mins == 30 ? "睡前推荐时长" : "完整连播约 20～30 集")
++        let selected: Bool = sleepTimer.activePresetMinutes == mins
++        return VStack(spacing: 0) {
++            Divider().overlay(Color.white.opacity(0.08))
++            timerRow(title: "\(mins) 分钟", subtitle: desc, selected: selected) {
++                sleepTimer.setPresetMinutes(mins)
++            }
+         }
+     }
+ 
+@@ -625,17 +686,8 @@ struct PlayerMoreSheet: View {
                          }
                      }
                      HStack(spacing: 8) {
 -                        ForEach([(0, 20, "20分"), (0, 45, "45分"), (1, 30, "1.5小时"), (2, 0, "2小时")], id: \.2) { h, m, title in
+-                            Button {
+-                                customDurHours = h; customDurMinutes = m
+-                            } label: {
+-                                Text(title)
+-                                    .font(.caption2.weight(.medium))
+-                                    .foregroundStyle(.white.opacity(0.85))
+-                                    .frame(maxWidth: .infinity).frame(height: 30)
+-                                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+-                            }
+-                            .buttonStyle(.plain)
 +                        ForEach([(0, 20, "20分"), (0, 45, "45分"), (1, 30, "1.5小时"), (2, 0, "2小时")], id: \.2) { (h: Int, m: Int, title: String) in
-                             Button {
-                                 customDurHours = h; customDurMinutes = m
-                             } label: {
++                            durationQuickButton(hours: h, minutes: m, title: title)
+                         }
+                     }
+                 }
+@@ -692,6 +744,19 @@ struct PlayerMoreSheet: View {
+         }
+     }
+ 
++    private func durationQuickButton(hours: Int, minutes: Int, title: String) -> some View {
++        Button {
++            customDurHours = hours; customDurMinutes = minutes
++        } label: {
++            Text(title)
++                .font(.caption2.weight(.medium))
++                .foregroundStyle(.white.opacity(0.85))
++                .frame(maxWidth: .infinity).frame(height: 30)
++                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
++        }
++        .buttonStyle(.plain)
++    }
++
+     private func stepperBox(label: String, value: String, onMinus: @escaping () -> Void, onPlus: @escaping () -> Void) -> some View {
+         VStack(spacing: 6) {
+             Text(label).font(.caption2).foregroundStyle(.white.opacity(0.5))
 diff --git a/Sources/UI/PlayerView.swift b/Sources/UI/PlayerView.swift
 index a9e75a2..eb963d5 100644
 --- a/Sources/UI/PlayerView.swift
