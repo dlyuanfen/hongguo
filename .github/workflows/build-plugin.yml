@@ -29,11 +29,11 @@ jobs:
         with:
           path: hongguo-gnoix-plugin
 
-      - name: Checkout Hongguo v0.2.2
+      - name: Checkout Hongguo v0.2.3-beta.1
         uses: actions/checkout@v4
         with:
           repository: OOIUA/hongguo-ios
-          ref: cde7acb8d285d9c4b4b33a77ee1d6b321209090e
+          ref: 822470df9a310bae9a34bea73a00f0dba8b3ea34
           path: Hongguo
 
       - name: Checkout Gnoix (PluginKit)
