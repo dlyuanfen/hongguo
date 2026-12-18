@@ -1,1 +1,10 @@
-{"apiVersion": 1, "changelog": "红果插件 1.0.3：自动换线与备用线路导入。", "downloadURL": "https://github.com/dlyuanfen/hongguo-gnoix-plugin/releases/download/v1.0.3/hongguo.gnoixplugin", "id": "hongguo", "name": "红果", "sha256": "9a271ccc10ec9a83b2cb7af06c7f3b0ce172ec9f77ec8e401f4e08f78163f55e", "size": 5671401, "version": "1.0.3"}
+{
+  "apiVersion": 1,
+  "changelog": "跟随上游 v0.2.3-beta.1：三频道去重、选季、离线下载、投屏、本机预约。",
+  "downloadURL": "https://github.com/dlyuanfen/hongguo-gnoix-plugin/releases/download/v1.1.0/hongguo.gnoixplugin",
+  "id": "hongguo",
+  "name": "红果",
+  "sha256": "ff164e730496c5565fbc7517ebbb1c02ff6d0e28f9cd51983d872b8de75b22a9",
+  "size": 6176555,
+  "version": "1.1.0"
+}
