@@ -1576,3 +1576,31 @@ diff --git a/Sources/UI/FeedPreview.swift b/Sources/UI/FeedPreview.swift
                  }
                  guard let self, self.ticket == ticket else { return }
                  await self.startPreview(item, episodeID: episodeID, saved: startPosition)
+diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
+--- a/Sources/UI/DiscoveryViews.swift
++++ b/Sources/UI/DiscoveryViews.swift
+@@ -1011,19 +1011,19 @@
+                     Image(decorative: still.image, scale: 1).resizable()
+                         .aspectRatio(size.width / size.height, contentMode: mode == .zoom ? .fill : .fit)
+                 } else {
+-                    AsyncImage(url: URL(string: drama.coverURL)) { phase in
+-                        if let image = phase.image { image.resizable().scaledToFill() }
+-                        else { LinearGradient(colors: [Color(hex: 0x3A2A26), Color(hex: 0x141416)], startPoint: .top, endPoint: .bottom) }
+-                    }
++                    // 不再盖海报：下滑落到新卡只显示暗底，首帧一到直接是视频画面，
++                    // 避免海报闪一下再切视频（用户 2026-12-25 要求彻底去除闪封面）。
++                    LinearGradient(colors: [Color(hex: 0x3A2A26), Color(hex: 0x141416)], startPoint: .top, endPoint: .bottom)
+                 }
+             }
+         }
+         .overlay {
+             if active, let player = preview.player {
+                 let mode = FeedPicture.aspectMode(video: preview.videoSize, viewport: pictureSize, commentsOpen: commentsOpen)
++                // 不用 rendered 控制透明度：图层未出帧时本身是黑的，首帧就绪即直接显示，
++                // 省掉回调+界面刷新这一拍，画面不再晚海报/暗底一帧出现。
+                 PlayerLayerView(player: player, aspectMode: mode) { preview.markRendered(for: player) }
+                     .id(ObjectIdentifier(player))
+-                    .opacity(preview.rendered ? 1 : 0)
+             }
+         }
+         .overlay {
