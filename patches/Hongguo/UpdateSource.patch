@@ -1337,3 +1337,77 @@ index 35599e4..f4ea391 100644
          guard canDownload, let manifest else { return }
          discardFile()
          phase = .downloading; message = "正在下载并校验 IPA…"; progress = 0; receivedBytes = 0
+diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
+index 74f92ad..eb8ee94 100644
+--- a/Sources/UI/DiscoveryViews.swift
++++ b/Sources/UI/DiscoveryViews.swift
+@@ -111,7 +111,7 @@ private struct RecommendationPreloadEffect: ViewModifier {
+         return content.task(id: target) {
+             guard let target else { return }
+             // Avoid starting a lookup for every card passed during a fling.
+-            try? await Task.sleep(for: .milliseconds(160))
++            try? await Task.sleep(for: .milliseconds(0))
+             guard !Task.isCancelled, model.preloadRecommend, model.tabSelection.index == 0,
+                   account.historyOwner == target.owner, model.playbackQuality == target.quality,
+                   model.playback == nil else { return }
+@@ -508,6 +508,7 @@ private struct ImmersiveFeed: View {
+             }
+         }
+         .modifier(RecommendationPreloadEffect(candidate: nextRecommendation, recent: preview.recent))
++        .modifier(RecommendationPreloadEffect(candidate: secondRecommendation, recent: preview.recent))
+         .modifier(HomeExposureEffect(pager: pager, ids: settledCards))
+         .task(id: nearbyIDs) { await preview.frames.warm(nearbyIDs) }
+         .onChange(of: loader.isLoading) { if !$0 { prefetch() } }
+@@ -703,7 +704,8 @@ private struct ImmersiveFeed: View {
+     }
+ 
+     private func settlePreview() {
+-        guard !isPaging, !dragging, let current else { return }
++        // 下滑落到新卡立刻起播，不等滚动完全停稳，避免先卡海报。
++        guard let current else { return }
+         onViewed(current)
+         syncPreview()
+     }
+@@ -730,12 +732,17 @@ private struct ImmersiveFeed: View {
+     private var isLast: Bool { index >= loader.dramas.count - 1 }
+ 
+     private var nextRecommendation: Drama? {
+-        guard visible, !isPaging, !dragging, discussion == nil,
+-              preview.rendered, !preview.failed, loader.dramas.indices.contains(index + 1),
+-              loader.dramas[index].id == preview.dramaID else { return nil }
++        guard visible, discussion == nil, !preview.failed,
++              loader.dramas.indices.contains(index + 1) else { return nil }
+         return loader.dramas[index + 1]
+     }
+ 
++    private var secondRecommendation: Drama? {
++        guard visible, discussion == nil, !preview.failed,
++              loader.dramas.indices.contains(index + 2) else { return nil }
++        return loader.dramas[index + 2]
++    }
++
+     private var nearbyIDs: [String] {
+         guard visible, UIApplication.shared.applicationState == .active, model.playback == nil else { return [] }
+         let center = index
+diff --git a/Sources/UI/RecommendationPreloads.swift b/Sources/UI/RecommendationPreloads.swift
+index c06d041..ca789b3 100644
+--- a/Sources/UI/RecommendationPreloads.swift
++++ b/Sources/UI/RecommendationPreloads.swift
+@@ -99,7 +99,7 @@ final class RecommendationPreloads {
+         if slots.count == 2 { slots.removeFirst() }
+         let slot = Slot(drama: card, owner: owner, quality: quality, resume: resume)
+         slots.append(slot)
+-        slot.resolving = Task(priority: .utility) { [weak slot, weak self, weak recent] in
++        slot.resolving = Task(priority: .userInitiated) { [weak slot, weak self, weak recent] in
+             do {
+                 let detail = try await DramaAPI.shared.detail(drama: card)
+                 try Task.checkCancellation()
+@@ -119,7 +119,7 @@ final class RecommendationPreloads {
+                 try Task.checkCancellation()
+                 let position = recent?.position(card.id, episodeID: id, owner: owner, quality: quality, resume: resume)
+                     ?? selected.position
+-                slot?.warming = Task(priority: .utility) { [weak self, weak slot] in
++                slot?.warming = Task(priority: .userInitiated) { [weak self, weak slot] in
+                     do { try await stream.warmRecommendation(at: position) }
+                     catch { if !Task.isCancelled { self?.slots.removeAll { $0 === slot } } }
+                 }

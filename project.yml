@@ -1,4 +1,4 @@
-# XcodeGen 工程定义：HongguoPlugin（红果插件 1.2.0，基底 OOIUA/hongguo-ios d43e4ed）
+# XcodeGen 工程定义：HongguoPlugin（红果插件 1.2.1，基底 OOIUA/hongguo-ios d43e4ed）
 #
 # 目录布局（三个仓库平级，CI 也是这么摆的）：
 #   <workspace>/Hongguo               # OOIUA/hongguo-ios，固定 commit，apply patches/Hongguo/*.patch 后
@@ -78,7 +78,7 @@ targets:
         CFBundleInfoDictionaryVersion: "6.0"
         CFBundleName: HongguoPlugin
         CFBundlePackageType: FMWK
-        CFBundleShortVersionString: "1.2.0"
+        CFBundleShortVersionString: "1.2.1"
         CFBundleSupportedPlatforms:
           - iPhoneOS
         CFBundleVersion: "6"
