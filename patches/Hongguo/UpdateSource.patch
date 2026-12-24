@@ -1411,3 +1411,168 @@ index c06d041..ca789b3 100644
                      do { try await stream.warmRecommendation(at: position) }
                      catch { if !Task.isCancelled { self?.slots.removeAll { $0 === slot } } }
                  }
+diff --git a/Sources/Media/MP4Processor.swift b/Sources/Media/MP4Processor.swift
+--- a/Sources/Media/MP4Processor.swift
++++ b/Sources/Media/MP4Processor.swift
+@@ -111,6 +111,23 @@
+             guard seconds.isFinite, seconds > 0 else { return 0 }
+             return videoSyncSamples.last { $0.seconds <= seconds }?.offset ?? 0
+         }
++
++        /// Byte offset covering `duration` seconds of playback starting at `seconds`:
++        /// the first keyframe past the target, so the whole span is buffered.
++        func warmEndOffset(at seconds: Double, duration: Double) -> Int {
++            let start = warmOffset(at: seconds)
++            guard duration.isFinite, duration > 0 else { return start }
++            let target = max(0, seconds) + duration
++            if let next = videoSyncSamples.first(where: { $0.seconds > target }) {
++                return max(start, next.offset)
++            }
++            if let last = videoSyncSamples.last, last.seconds > 0 {
++                // Past the last keyframe (or no keyframe beyond target): scale by average bitrate.
++                let scaled = Int(Double(length) * min(1, target / max(last.seconds, target)))
++                return min(length, max(start, scaled))
++            }
++            return min(length, start + 16 * 256 * 1024)
++        }
+     }
+ 
+     /// Builds a same-length clear virtual file using metadata alone, without reading mdat.
+diff --git a/Sources/Media/ProgressiveSource.swift b/Sources/Media/ProgressiveSource.swift
+--- a/Sources/Media/ProgressiveSource.swift
++++ b/Sources/Media/ProgressiveSource.swift
+@@ -93,12 +93,16 @@
+         return Metrics(length: length, networkBytes: networkBytes, availableBytes: bytes)
+     }
+ 
+-    /// Read the block containing the preceding video keyframe and its successor. Request whole
+-    /// cache blocks directly so a large sample crossing the boundary cannot expand the budget.
+-    func warmRecommendation(at position: Double) async throws {
++    /// Pre-buffer `seconds` of playback from `position` (default 10s for the next feed card),
++    /// so swiping to it plays immediately instead of sitting on the poster. Request whole
++    /// cache blocks directly; cap the span so one card cannot monopolise bandwidth.
++    func warmRecommendation(at position: Double, seconds: Double = 10) async throws {
+         guard !closed, let plan else { throw CancellationError() }
+         let first = plan.warmOffset(at: position) / ProgressiveCache.blockSize
+-        let limit = min(first + 2, (length + ProgressiveCache.blockSize - 1) / ProgressiveCache.blockSize)
++        let end = plan.warmEndOffset(at: position, duration: seconds)
++        let wanted = (end + ProgressiveCache.blockSize - 1) / ProgressiveCache.blockSize
++        let limit = min(max(first + 2, wanted), first + 32,
++                        (length + ProgressiveCache.blockSize - 1) / ProgressiveCache.blockSize)
+         for index in first..<limit {
+             try await waitUntilResumed()
+             _ = try await block(index)
+diff --git a/Sources/Media/ProgressivePlayback.swift b/Sources/Media/ProgressivePlayback.swift
+--- a/Sources/Media/ProgressivePlayback.swift
++++ b/Sources/Media/ProgressivePlayback.swift
+@@ -33,8 +33,8 @@
+     }
+ 
+     /// Speculative reads share verified blocks with the future player without starting a decoder.
+-    func warmRecommendation(at position: Double) async throws {
+-        try await source.warmRecommendation(at: position)
++    func warmRecommendation(at position: Double, seconds: Double = 10) async throws {
++        try await source.warmRecommendation(at: position, seconds: seconds)
+     }
+ 
+     /// Called after detaching the player. Return the estimated bytes retained for a subsequent visit.
+diff --git a/Sources/UI/RecommendationPreloads.swift b/Sources/UI/RecommendationPreloads.swift
+--- a/Sources/UI/RecommendationPreloads.swift
++++ b/Sources/UI/RecommendationPreloads.swift
+@@ -35,7 +35,7 @@
+         if let stream {
+             self.stream = nil
+             let item = AVPlayerItem(asset: stream.asset)
+-            item.preferredForwardBufferDuration = 3
++            item.preferredForwardBufferDuration = 10
+             return (item, stream, nil)
+         }
+         if let file, pinned {
+@@ -101,13 +101,31 @@
+         slots.append(slot)
+         slot.resolving = Task(priority: .userInitiated) { [weak slot, weak self, weak recent] in
+             do {
+-                let detail = try await DramaAPI.shared.detail(drama: card)
+-                try Task.checkCancellation()
+-                guard detail.drama.id == card.id, let selected = detail.feedSelection(resume) else {
+-                    throw HGError.message("暂无可预加载的剧集")
++                // 下一条预缓冲 10 秒：已知首集 VID 时跳过详情直取流，详情并行补，
++                // 让 10 秒缓冲尽早开始攒，而不是先等分集列表回来。
++                let canFast = !card.firstEpisodeVID.isEmpty
++                    && (resume.map { !$0.completed && $0.episodeID == card.firstEpisodeVID } ?? true)
++                let detail: DramaDetail?
++                let id: String
++                let selectedPosition: Double
++                if canFast {
++                    id = card.firstEpisodeVID
++                    selectedPosition = resume?.position ?? 0
++                    detail = nil
++                    Task(priority: .utility) { [weak slot] in
++                        if let loaded = try? await DramaAPI.shared.detail(drama: card) { slot?.detail = loaded }
++                    }
++                } else {
++                    let loaded = try await DramaAPI.shared.detail(drama: card)
++                    try Task.checkCancellation()
++                    guard loaded.drama.id == card.id, let selected = loaded.feedSelection(resume) else {
++                        throw HGError.message("暂无可预加载的剧集")
++                    }
++                    slot?.detail = loaded
++                    detail = loaded
++                    id = selected.episode.id
++                    selectedPosition = selected.position
+                 }
+-                slot?.detail = detail
+-                let id = selected.episode.id
+                 let track = try await DramaAPI.shared.track(episodeID: id, seriesID: card.id, quality: quality)
+                 try Task.checkCancellation()
+                 if let file = try await MediaPreparer.shared.cachedPlayback(track: track, episodeID: id) {
+@@ -118,9 +136,9 @@
+                 let source = FeedSource(detail: detail, episodeID: id, stream: stream, file: nil)
+                 try Task.checkCancellation()
+                 let position = recent?.position(card.id, episodeID: id, owner: owner, quality: quality, resume: resume)
+-                    ?? selected.position
++                    ?? selectedPosition
+                 slot?.warming = Task(priority: .userInitiated) { [weak self, weak slot] in
+-                    do { try await stream.warmRecommendation(at: position) }
++                    do { try await stream.warmRecommendation(at: position, seconds: 10) }
+                     catch { if !Task.isCancelled { self?.slots.removeAll { $0 === slot } } }
+                 }
+                 return source
+diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
+--- a/Sources/UI/DiscoveryViews.swift
++++ b/Sources/UI/DiscoveryViews.swift
+@@ -507,8 +507,8 @@
+                 }
+             }
+         }
++        // 只预下一条并缓冲 10 秒；第二条同时预加载会抢带宽，下一条反而攒不满。
+         .modifier(RecommendationPreloadEffect(candidate: nextRecommendation, recent: preview.recent))
+-        .modifier(RecommendationPreloadEffect(candidate: secondRecommendation, recent: preview.recent))
+         .modifier(HomeExposureEffect(pager: pager, ids: settledCards))
+         .task(id: nearbyIDs) { await preview.frames.warm(nearbyIDs) }
+         .onChange(of: loader.isLoading) { if !$0 { prefetch() } }
+@@ -737,12 +737,6 @@
+         return loader.dramas[index + 1]
+     }
+ 
+-    private var secondRecommendation: Drama? {
+-        guard visible, discussion == nil, !preview.failed,
+-              loader.dramas.indices.contains(index + 2) else { return nil }
+-        return loader.dramas[index + 2]
+-    }
+-
+     private var nearbyIDs: [String] {
+         guard visible, UIApplication.shared.applicationState == .active, model.playback == nil else { return [] }
+         let center = index
+diff --git a/Sources/UI/FeedPreview.swift b/Sources/UI/FeedPreview.swift
+--- a/Sources/UI/FeedPreview.swift
++++ b/Sources/UI/FeedPreview.swift
+@@ -186,7 +186,7 @@
+                     guard let self, self.ticket == ticket, !Task.isCancelled else { stream.close(); return }
+                     self.stream = stream
+                     item = AVPlayerItem(asset: stream.asset)
+-                    item.preferredForwardBufferDuration = 3
++                    item.preferredForwardBufferDuration = 10
+                 }
+                 guard let self, self.ticket == ticket else { return }
+                 await self.startPreview(item, episodeID: episodeID, saved: startPosition)
