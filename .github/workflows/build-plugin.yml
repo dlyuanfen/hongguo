@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: OOIUA/hongguo-ios
-          ref: 822470df9a310bae9a34bea73a00f0dba8b3ea34
+          ref: d43e4eda1b49f89a4224df81754105fbfe85add6
           path: Hongguo
 
       - name: Checkout Gnoix (PluginKit)
