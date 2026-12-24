@@ -13,7 +13,7 @@ public final class HongguoModule: GnoixModule {
             title: "红果",
             iconSystemName: "play.rectangle.fill",
             order: 40,
-            version: "1.1.0"
+            version: "1.2.0"
         )
     }
 

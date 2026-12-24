@@ -288,7 +288,7 @@ index 0000000..b5fd05e
 +    }
 +}
 diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
-index bdf4466..0ea5d41 100644
+index a963a86..74f92ad 100644
 --- a/Sources/UI/DiscoveryViews.swift
 +++ b/Sources/UI/DiscoveryViews.swift
 @@ -57,7 +57,7 @@ private struct HomeExposureEffect: ViewModifier {
@@ -310,7 +310,7 @@ index bdf4466..0ea5d41 100644
                model.openingDramaID == nil, model.openError == nil,
                account.guessOwner == pager.owner, account.guessHistoryKey == pager.historyKey else { return nil }
 diff --git a/Sources/UI/MyView.swift b/Sources/UI/MyView.swift
-index 73f9311..a59ac73 100644
+index b2e729e..a59ac73 100644
 --- a/Sources/UI/MyView.swift
 +++ b/Sources/UI/MyView.swift
 @@ -6,7 +6,6 @@ struct MyView: View {
@@ -357,7 +357,7 @@ index 73f9311..a59ac73 100644
 -        if updates.hasPendingUpdate, let manifest = updates.manifest {
 -            return "发现新版本 v\(manifest.version) · 版本与许可"
 -        }
--        return "红果独立版 v\(appShortVersion) · 检查更新"
+-        return "有个果 v\(appShortVersion) · 检查更新"
 -    }
 -
 -    @ViewBuilder
@@ -441,7 +441,7 @@ index 73f9311..a59ac73 100644
 -                        .background(Color(hex: 0xFFF9F6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 -                        .accessibilityHidden(true)
 -                    VStack(alignment: .leading, spacing: 5) {
--                        Text("红果独立版")
+-                        Text("有个果")
 -                            .font(.title3.bold())
 -                        Text("iOS \(appVersionText)")
 -                            .font(.subheadline)
@@ -549,7 +549,7 @@ index 73f9311..a59ac73 100644
 -            } header: {
 -                Text("开源与许可")
 -            } footer: {
--                Text("本项目基于红果独立版 Android 移植，分发版本须保留开源许可与对应源码。离线剧集独立于播放缓存，卸载会移除下载，未登录时的本地记录在卸载后移除。")
+-                Text("本项目基于有个果 Android 移植，分发版本须保留开源许可与对应源码。离线剧集独立于播放缓存，卸载会移除下载，未登录时的本地记录在卸载后移除。")
 -            }
 -        }
 -        .scrollContentBackground(.hidden)
@@ -603,7 +603,7 @@ index ff89868..f61dc1f 100644
              })
      }
 diff --git a/Sources/UI/PlayerMoreSheet.swift b/Sources/UI/PlayerMoreSheet.swift
-index 69c014b..6424eca 100644
+index 69c014b..8ca97a2 100644
 --- a/Sources/UI/PlayerMoreSheet.swift
 +++ b/Sources/UI/PlayerMoreSheet.swift
 @@ -134,7 +134,7 @@ struct PlayerMoreSheet: View {
@@ -1072,7 +1072,7 @@ index a9e75a2..eb963d5 100644
                              }
                          }
 diff --git a/Sources/UI/SettingsView.swift b/Sources/UI/SettingsView.swift
-index f21457a..748f3b1 100644
+index de53986..47b5eb4 100644
 --- a/Sources/UI/SettingsView.swift
 +++ b/Sources/UI/SettingsView.swift
 @@ -1,5 +1,6 @@

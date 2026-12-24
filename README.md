@@ -1,8 +1,10 @@
 # 红果 Gnoix 插件
 
-红果短剧的 Gnoix 插件版，当前版本 **1.1.0**，基于上游
-[OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) v0.2.3-beta.1
-（commit `822470d`，红果独立版，GPL-3.0-only）。
+红果短剧的 Gnoix 插件版，当前版本 **1.2.0**，基于上游
+[OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios)
+（commit `d43e4ed`，v0.2.3-beta.1 之后：v5 播放接口空包修复、
+下一集渐进预加载、首页三频道预加载，GPL-3.0-only）。
+插件名仍叫红果，不跟上游改名。
 
 下载 `hongguo.gnoixplugin` 导入 Gnoix 即可。更新在 Gnoix 插件管理里
 完成（manifest 的 updateURL 指向本仓库 raw `update.json`），

@@ -103,7 +103,7 @@ index b6b5353..3b6b01d 100644
  }
  
 diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
-index 0b870f4..bdf4466 100644
+index 7cb9e54..a963a86 100644
 --- a/Sources/UI/DiscoveryViews.swift
 +++ b/Sources/UI/DiscoveryViews.swift
 @@ -91,7 +91,6 @@ private struct RecommendationPreloadEffect: ViewModifier {
@@ -141,7 +141,7 @@ index 0b870f4..bdf4466 100644
          .modifier(HomeExposureEffect(pager: pager, ids: settledCards))
          .task(id: nearbyIDs) { await preview.frames.warm(nearbyIDs) }
 @@ -540,7 +538,16 @@ private struct ImmersiveFeed: View {
-         .onChange(of: feed) { _ in closeComments(); preview.resetFeed() }
+         .onChange(of: feed) { _ in closeComments(); preview.resetFeed(); model.recommendationPreloads.clear() }
          .onChange(of: account.historyOwner) { _ in closeComments(); preview.resetFeed(); syncPreview() }
          .onChange(of: model.playbackQuality) { _ in preview.resetFeed(); syncPreview() }
 -        .onAppear { visible = true; model.feedOnScreen = true; syncPreview(); prefetch() }
@@ -187,8 +187,8 @@ index 0b870f4..bdf4466 100644
      }
  
      private var nearbyIDs: [String] {
--        guard feed == .recommendation, visible, scenePhase == .active, model.playback == nil else { return [] }
-+        guard feed == .recommendation, visible, UIApplication.shared.applicationState == .active, model.playback == nil else { return [] }
+-        guard visible, scenePhase == .active, model.playback == nil else { return [] }
++        guard visible, UIApplication.shared.applicationState == .active, model.playback == nil else { return [] }
          let center = index
          return [center, center - 1, center + 1, center - 2, center + 2].compactMap {
              loader.dramas.indices.contains($0) ? loader.dramas[$0].id : nil
@@ -448,7 +448,7 @@ index 406503d..d604ae2 100644
  
      private var header: some View {
 diff --git a/Sources/UI/MyView.swift b/Sources/UI/MyView.swift
-index 10b218a..73f9311 100644
+index 8ac6f5f..b2e729e 100644
 --- a/Sources/UI/MyView.swift
 +++ b/Sources/UI/MyView.swift
 @@ -50,6 +50,7 @@ struct MyView: View {

@@ -385,7 +385,7 @@ index 36a89d8..eab1266 100644
                let runtime = JSContext() else { throw HGError.message("本机播放协议资源缺失") }
          let random: @convention(block) (Int) -> String = { count in
 diff --git a/Sources/UI/AppModel.swift b/Sources/UI/AppModel.swift
-index 5188975..0956bb3 100644
+index 2f0a17b..0842a6e 100644
 --- a/Sources/UI/AppModel.swift
 +++ b/Sources/UI/AppModel.swift
 @@ -80,42 +80,42 @@ final class TabSelection: ObservableObject {
@@ -456,18 +456,20 @@ index 5188975..0956bb3 100644
          // The old switch 深色模式时自动切换 meant following the system.
          appearanceMode = defaults.string(forKey: "appearanceMode").flatMap(AppearanceMode.init) ?? (defaults.bool(forKey: "followSystemDark") ? .system : nil)
 diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
-index cace007..0b870f4 100644
+index db627c0..7cb9e54 100644
 --- a/Sources/UI/DiscoveryViews.swift
 +++ b/Sources/UI/DiscoveryViews.swift
-@@ -205,7 +205,7 @@ struct HomeView: View {
+@@ -205,8 +205,8 @@ struct HomeView: View {
      private var classicHome: some View {
          CatalogColumns(spacing: 22) {
              HStack(spacing: 10) {
 -                Image("BrandLogo").resizable().scaledToFit().frame(width: 40, height: 40).accessibilityHidden(true)
+-                VStack(alignment: .leading, spacing: 2) { Text("有个果").font(.title2.bold()).foregroundStyle(model.appearance.ink); Text("好故事，随时接着看").font(.caption).foregroundStyle(model.appearance.muted) }
 +                Image("BrandLogo", bundle: HongguoPaths.resourceBundle).resizable().scaledToFit().frame(width: 40, height: 40).accessibilityHidden(true)
-                 VStack(alignment: .leading, spacing: 2) { Text("红果剧场").font(.title2.bold()).foregroundStyle(model.appearance.ink); Text("好故事，随时接着看").font(.caption).foregroundStyle(model.appearance.muted) }
++                VStack(alignment: .leading, spacing: 2) { Text("红果").font(.title2.bold()).foregroundStyle(model.appearance.ink); Text("好故事，随时接着看").font(.caption).foregroundStyle(model.appearance.muted) }
                  Spacer()
                  refreshButton
+             }
 diff --git a/Sources/UI/FeedPreview.swift b/Sources/UI/FeedPreview.swift
 index af0bce7..a7cb219 100644
 --- a/Sources/UI/FeedPreview.swift
@@ -497,7 +499,7 @@ index 9e11ce0..406503d 100644
      @State private var editing = false
      @State private var ordering = false
 diff --git a/Sources/UI/MyView.swift b/Sources/UI/MyView.swift
-index df88aef..10b218a 100644
+index 704ac4a..8ac6f5f 100644
 --- a/Sources/UI/MyView.swift
 +++ b/Sources/UI/MyView.swift
 @@ -510,7 +510,7 @@ struct AboutView: View {

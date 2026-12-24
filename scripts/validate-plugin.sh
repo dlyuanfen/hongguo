@@ -19,8 +19,8 @@ need = {"id": "hongguo", "name": "红果", "apiVersion": 1,
         "binaryPath": "HongguoPlugin.framework/HongguoPlugin"}
 for k, v in need.items():
     assert m.get(k) == v, f"manifest {k}: expected {v!r}, got {m.get(k)!r}"
-assert m.get("version") == "1.1.0", f"manifest version: expected 1.1.0, got {m.get('version')!r}"
-assert m.get("updateURL") == "https://raw.githubusercontent.com/dlyuanfen/hongguo-gnoix-plugin/main/update.json", \
+assert m.get("version") == "1.2.0", f"manifest version: expected 1.2.0, got {m.get('version')!r}"
+assert m.get("updateURL") == "https://raw.githubusercontent.com/dlyuanfen/hongguo/main/update.json", \
     f"manifest updateURL mismatch: {m.get('updateURL')!r}"
 print("manifest.json OK:", m["id"], m["version"])
 PY
@@ -35,7 +35,7 @@ if command -v plutil >/dev/null 2>&1; then
   [ "$(plutil -extract GnoixPluginAPIVersion raw "$PLIST")" = "1" ] || { echo "apiVersion mismatch" >&2; exit 1; }
   [ "$(plutil -extract GnoixPluginID raw "$PLIST")" = "hongguo" ] || { echo "plugin id mismatch" >&2; exit 1; }
   [ "$(plutil -extract CFBundleIdentifier raw "$PLIST")" = "com.hongguo.gnoix.plugin.hongguo" ] || { echo "bundle id mismatch" >&2; exit 1; }
-  [ "$(plutil -extract CFBundleShortVersionString raw "$PLIST")" = "1.1.0" ] || { echo "version mismatch" >&2; exit 1; }
+  [ "$(plutil -extract CFBundleShortVersionString raw "$PLIST")" = "1.2.0" ] || { echo "version mismatch" >&2; exit 1; }
   echo "Info.plist OK"
 else
   echo "plutil not found (not macOS) — skipped Info.plist check"
