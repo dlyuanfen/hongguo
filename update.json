@@ -1,10 +1,10 @@
 {
   "apiVersion": 1,
-  "changelog": "推荐页下滑直接播放：落到新卡立刻起播、提前预加载后面两张，不再先卡海报再自动播放。",
-  "downloadURL": "https://github.com/dlyuanfen/hongguo/releases/download/v1.2.1/hongguo.gnoixplugin",
+  "changelog": "推荐页下一条预缓冲约10秒，停留几秒后下滑直接播放，尽量不再卡海报；预加载首集播放地址，播放器前向缓冲提升到10秒。",
+  "downloadURL": "https://github.com/dlyuanfen/hongguo/releases/download/v1.2.2/hongguo.gnoixplugin",
   "id": "hongguo",
   "name": "红果",
-  "sha256": "fa7715134884adc5bc1c5722e6e9bcf4e111606ace647ddb09c41d70703a2be0",
-  "size": 6183657,
-  "version": "1.2.1"
+  "sha256": "94d336d0c92da2b71d42a38abf918f3c0d79e7cd7c8662b7b5aca3caa2ec18cb",
+  "size": 6184677,
+  "version": "1.2.2"
 }
