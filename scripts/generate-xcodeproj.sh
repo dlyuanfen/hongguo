@@ -29,6 +29,17 @@ for js in BufferRuntime PureSign PlayerSignV5 UpstreamVideoTab; do
   cp "../Hongguo/Sources/Networking/$js.js" "Resources/HongguoJS/$js.js"
 done
 
+# 新图标（3D 软陶风，牛哥选定）覆盖上游 AppIcon/BrandLogo/distribution。
+# 图标以 base64 文本存仓库（快照推送不支持二进制），构建时解码。
+ICON_SRC="Resources/AppIcon"
+ICON_SET="../Hongguo/Resources/Assets.xcassets/AppIcon.appiconset"
+tr -d '\n' < "$ICON_SRC/AppIcon.png.b64" | openssl base64 -d -A -out "$ICON_SET/AppIcon.png"
+cp "$ICON_SET/AppIcon.png" "$ICON_SET/AppIcon-Dark.png"
+cp "$ICON_SET/AppIcon.png" "$ICON_SET/AppIcon-Tinted.png"
+tr -d '\n' < "$ICON_SRC/BrandLogo.png.b64" | openssl base64 -d -A -out "../Hongguo/Resources/Assets.xcassets/BrandLogo.imageset/BrandLogo.png"
+[ -d ../Hongguo/distribution ] && cp "$ICON_SET/AppIcon.png" ../Hongguo/distribution/icon.png || true
+echo "custom icon applied"
+
 xcodegen generate --spec project.yml
 echo "generated: HongguoPlugin.xcodeproj"
 
