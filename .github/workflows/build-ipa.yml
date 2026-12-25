@@ -1,0 +1,83 @@
+name: Build Hongguo IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - "Sources/**"
+      - "patches/**"
+      - "project.yml"
+      - "manifest.json"
+      - "scripts/**"
+      - ".github/workflows/build-ipa.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - name: Checkout this repo (scaffold)
+        uses: actions/checkout@v4
+        with:
+          path: hongguo-gnoix-plugin
+      - name: Checkout Hongguo d43e4ed
+        uses: actions/checkout@v4
+        with:
+          repository: OOIUA/hongguo-ios
+          ref: d43e4eda1b49f89a4224df81754105fbfe85add6
+          path: Hongguo
+      - name: Checkout Gnoix (PluginKit)
+        uses: actions/checkout@v4
+        with:
+          repository: oilycn/Gnoix
+          path: Gnoix
+      - name: Make scripts executable
+        working-directory: hongguo-gnoix-plugin
+        run: chmod +x scripts/*.sh
+      - name: Select Xcode
+        run: |
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          else
+            echo "Xcode_27.2 not found, available Xcodes:"
+            ls -d /Applications/Xcode*.app 2>/dev/null || true
+            echo "Using default: $(xcode-select -p)"
+          fi
+          xcodebuild -version
+          swift --version
+      - name: Apply Hongguo patches
+        run: |
+          cd Hongguo && git apply ../hongguo-gnoix-plugin/patches/Hongguo/PluginPaths.patch && git apply ../hongguo-gnoix-plugin/patches/Hongguo/BottomNav.patch && git apply ../hongguo-gnoix-plugin/patches/Hongguo/UpdateSource.patch && git diff --stat
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: hongguo-gnoix-plugin
+        run: ./scripts/generate-xcodeproj.sh
+      - name: Build Hongguo app (arm64, unsigned)
+        working-directory: hongguo-gnoix-plugin
+        run: |
+          xcodebuild \
+            -project HongguoPlugin.xcodeproj \
+            -scheme Hongguo \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/xcodebuild-ipa \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            build
+      - name: Package hongguo.ipa
+        working-directory: hongguo-gnoix-plugin
+        run: ./scripts/package-ipa.sh
+      - name: Upload hongguo.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: hongguo.ipa
+          path: hongguo-gnoix-plugin/build/hongguo.ipa
+          if-no-files-found: error
+          retention-days: 30
