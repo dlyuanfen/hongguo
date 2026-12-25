@@ -1,0 +1,158 @@
+--- a/Sources/UI/PlayerSurface.swift
++++ b/Sources/UI/PlayerSurface.swift
+@@ -20,6 +20,7 @@
+     private var automaticPiPSubscription: AnyCancellable?
+     private var backgroundPlaybackSubscription: AnyCancellable?
+     private var playerSubscription: AnyCancellable?
++    private var foregroundObserver: NSObjectProtocol?
+     private var automaticPiPEnabled = false
+     private var videoLayerAttached = true
+     private var manualPiPWaitingForAvailability = false
+@@ -58,6 +59,14 @@
+         backgroundPlaybackSubscription = session.app.$backgroundPlayback.sink { [weak self] _ in
+             self?.refreshAutomaticPiP()
+         }
++        // Returning to the app restores inline playback automatically, like the official client:
++        // stop the floating window so the original player takes over again.
++        foregroundObserver = NotificationCenter.default.addObserver(
++            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
++        ) { [weak self] _ in
++            Task { @MainActor in self?.restoreInlinePlayback() }
++        }
++        refreshAutomaticPiP()
+     }
+ 
+     func unbind() {
+@@ -68,6 +77,8 @@
+         playerSubscription = nil
+         automaticPiPSubscription = nil
+         backgroundPlaybackSubscription = nil
++        if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
++        foregroundObserver = nil
+         view.playerLayer.player = nil
+         videoLayerAttached = true
+         automaticPiPEnabled = false
+@@ -161,6 +172,25 @@
+         manualPiPStartTimeout = nil
+     }
+ 
++    /// Called when the app returns to the foreground: leave PiP and resume on the original
++    /// inline player, clearing the placeholder. Safe to call repeatedly.
++    func restoreInlinePlayback() {
++        if pipActive || pipStarting {
++            if let pip, pip.isPictureInPictureActive {
++                pip.stopPictureInPicture()
++            }
++            // Clear the placeholder immediately; didStop confirms afterwards.
++            pipStarting = false
++            if pipActive {
++                pipActive = false
++                session?.setPictureInPicture(false)
++            }
++        }
++        if videoLayerAttached { view.playerLayer.player = session?.player }
++        if automaticPiPEnabled { _ = preparePiPController() }
++        updatePiPAvailability()
++    }
++
+     private func finishPictureInPicture() {
+         clearManualPiPRequest()
+         pipStarting = false
+@@ -168,7 +198,15 @@
+             pipActive = false
+             session?.setPictureInPicture(false)
+         }
+-        if !automaticPiPEnabled { releasePiPController() }
++        if videoLayerAttached { view.playerLayer.player = session?.player }
++        if automaticPiPEnabled {
++            // Keep (or rebuild) the controller so automatic PiP works on every
++            // background entry, not only the first one.
++            if pip == nil { _ = preparePiPController() }
++            pip?.canStartPictureInPictureAutomaticallyFromInline = true
++        } else {
++            releasePiPController()
++        }
+         updatePiPAvailability()
+         if UIApplication.shared.applicationState == .background { closedInBackground?() }
+     }
+@@ -203,7 +241,18 @@
+     }
+     nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
+                                                 restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+-        // The player screen stays presented underneath, so there is nothing to rebuild.
++        // The player screen stays presented underneath; clear the placeholder so
++        // playback is visible on the original player as soon as PiP stops.
++        Task { @MainActor [weak self] in
++            guard let self, self.pip === controller else { return }
++            self.pipStarting = false
++            if self.pipActive {
++                self.pipActive = false
++                self.session?.setPictureInPicture(false)
++            }
++            if self.videoLayerAttached { self.view.playerLayer.player = self.session?.player }
++            self.updatePiPAvailability()
++        }
+         completionHandler(true)
+     }
+ }
+--- a/Sources/UI/PlayerView.swift
++++ b/Sources/UI/PlayerView.swift
+@@ -158,6 +158,7 @@
+                 session.setSceneActive(phase == .active)
+                 if phase == .active {
+                     surface.setVideoLayerAttached(true)
++                    surface.restoreInlinePlayback()
+                     if !dragging && !sliding { session.releaseGesture() }
+                     return
+                 }
+@@ -828,7 +829,7 @@
+             PlayerSystemStatusView()
+             landscapeQuality
+             if surface.pipPossible {
+-                Button { if surface.pipActive { surface.stopPictureInPicture() } else { surface.startPictureInPicture() } } label: { Image(systemName: surface.pipActive ? "pip.exit" : "pip.enter").font(.title3).frame(width: 40, height: 44) }.accessibilityLabel(surface.pipActive ? "退出小窗" : "小窗播放").accessibilityIdentifier("player.pip")
++                Button { toggleAutomaticPiP() } label: { Image(systemName: model.automaticPictureInPicture ? "pip.exit" : "pip.enter").font(.title3).frame(width: 40, height: 44) }.accessibilityLabel(model.automaticPictureInPicture ? "关闭小窗播放" : "开启小窗播放").accessibilityIdentifier("player.pip")
+             }
+             Button {
+                 moreSubview = .main
+@@ -1080,19 +1081,27 @@
+         .presentationDragIndicator(.visible)
+     }
+ 
++    /// 小窗播放 is a switch, not an immediate action: enabling it does not pop the
++    /// window out now; PiP starts automatically when leaving the app and inline
++    /// playback resumes automatically on return.
++    private func toggleAutomaticPiP() {
++        model.automaticPictureInPicture.toggle()
++        if !model.automaticPictureInPicture, surface.pipActive { surface.stopPictureInPicture() }
++        session.showNotice(model.automaticPictureInPicture ? "已开启小窗播放，切换应用时自动进入" : "已关闭小窗播放")
++    }
++
+     private var moreSheet: some View {
+         PlayerMoreSheet(
+             model: model,
+             session: session,
+             sleepTimer: sleepTimer,
+             pipPossible: surface.pipPossible,
+-            pipActive: surface.pipActive,
++            pipActive: model.automaticPictureInPicture,
+             portraitImmersive: !landscape && portraitImmersive,
+             isPortrait: !landscape,
+             subview: $moreSubview,
+             onTogglePiP: {
+-                if surface.pipActive { surface.stopPictureInPicture() }
+-                else { surface.startPictureInPicture() }
++                toggleAutomaticPiP()
+             },
+             onCleanScreen: {
+                 if landscape {
+--- a/Sources/UI/PlayerMoreSheet.swift
++++ b/Sources/UI/PlayerMoreSheet.swift
+@@ -245,7 +245,7 @@
+ 
+                 actionTile(
+                     icon: pipActive ? "pip.exit" : "pip.enter",
+-                    title: pipActive ? "退出小窗" : "小窗播放",
++                    title: pipActive ? "小窗已开" : "小窗播放",
+                     active: pipActive,
+                     enabled: pipPossible,
+                     id: "player.more.pip"

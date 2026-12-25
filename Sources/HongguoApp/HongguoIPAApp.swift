@@ -2,7 +2,7 @@
 import SwiftUI
 import UserNotifications
 
-/// 红果独立 IPA 入口（1.2.4，与插件同代码同 UI）。
+/// 红果独立 IPA 入口（1.2.5，与插件同代码同 UI）。
 /// 上游 HongguoApp 的 @main 已被 PluginPaths.patch 移除（插件形态
 /// 没有自己的场景），这里在 App target 里补回等价场景：根视图走
 /// HongguoPluginBridge.makeRootView()，与插件完全同一棵视图树
