@@ -1,4 +1,4 @@
-# XcodeGen 工程定义：HongguoPlugin（红果插件 1.2.3，基底 OOIUA/hongguo-ios d43e4ed）
+# XcodeGen 工程定义：HongguoPlugin（红果插件 1.2.4，基底 OOIUA/hongguo-ios d43e4ed）
 #
 # 目录布局（三个仓库平级，CI 也是这么摆的）：
 #   <workspace>/Hongguo               # OOIUA/hongguo-ios，固定 commit，apply patches/Hongguo/*.patch 后
@@ -78,10 +78,10 @@ targets:
         CFBundleInfoDictionaryVersion: "6.0"
         CFBundleName: HongguoPlugin
         CFBundlePackageType: FMWK
-        CFBundleShortVersionString: "1.2.3"
+        CFBundleShortVersionString: "1.2.4"
         CFBundleSupportedPlatforms:
           - iPhoneOS
-        CFBundleVersion: "6"
+        CFBundleVersion: "7"
         GnoixPluginAPIVersion: 1
         GnoixPluginEntryClass: HongguoPluginEntry
         GnoixPluginID: hongguo
@@ -114,7 +114,7 @@ targets:
         OTHER_LDFLAGS: "-lz"
     dependencies:
       - target: GnoixPluginKit
-  # 红果独立 IPA（1.2.3，与插件同版本同代码同 UI，小房子导航保留）。
+  # 红果独立 IPA（1.2.4，与插件同版本同代码同 UI，小房子导航保留）。
   # 不链 GnoixPluginKit：入口是 Sources/HongguoApp 的 @main，
   # 根视图走同模块的 HongguoPluginBridge；存储不注入 override，
   # HongguoPaths 回落 App 自己沙盒，与插件数据互不相通。
@@ -143,8 +143,8 @@ targets:
         CFBundleInfoDictionaryVersion: "6.0"
         CFBundleName: Hongguo
         CFBundlePackageType: APPL
-        CFBundleShortVersionString: "1.2.3"
-        CFBundleVersion: "6"
+        CFBundleShortVersionString: "1.2.4"
+        CFBundleVersion: "7"
         LSRequiresIPhoneOS: true
         MinimumOSVersion: "16.0"
         UIApplicationSceneManifest:
@@ -166,8 +166,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dlyuanfen.hongguo
         PRODUCT_NAME: Hongguo
-        MARKETING_VERSION: "1.2.3"
-        CURRENT_PROJECT_VERSION: "6"
+        MARKETING_VERSION: "1.2.4"
+        CURRENT_PROJECT_VERSION: "7"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         BUILD_LIBRARY_FOR_DISTRIBUTION: NO

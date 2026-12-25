@@ -1,6 +1,6 @@
 # 红果 Gnoix 插件
 
-红果短剧的 Gnoix 插件版，当前版本 **1.2.3**，基于上游
+红果短剧的 Gnoix 插件版，当前版本 **1.2.4**，基于上游
 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios)
 （commit `d43e4ed`，v0.2.3-beta.1 之后：v5 播放接口空包修复、
 下一集渐进预加载、首页三频道预加载，GPL-3.0-only）。
@@ -14,6 +14,14 @@
 `com.dlyuanfen.hongguo`，与插件同版本同 UI、小房子导航保留，
 无签名需自行签名安装；数据在 App 自己沙盒，与插件互不相通）。
 IPA 更新通道为本仓库 raw `update-ipa.json`。
+
+## 1.2.4 是什么
+
+修上游原有故障：正常播下一集常出现「此视频暂时无法播放」，
+要手动点重试 2–3 次才出来。1.2.4 改为播放失败自动重试
+（重新获取播放地址，0.5/1/2/3/5 秒退避共 5 次，重试期间显示
+加载不弹错误页，全部失败才显示手动重试）；看当前集时预缓冲
+下一集失败也自动重试预取，切集直接播。未经手机验证。
 
 ## 与上游的差异（只改这些，其余原样）
 
@@ -40,9 +48,11 @@ IPA 更新通道为本仓库 raw `update-ipa.json`。
 2. `patches/Hongguo/BottomNav.patch` — 小房子底栏
 3. `patches/Hongguo/UpdateSource.patch` — 更新源禁用 + 去掉关于软件
    + 编译修复 + 播放线路（自动换线/备用域名导入/诊断）
+4. `patches/Hongguo/PlaybackRetry.patch` — 播放失败自动重试 +
+   下一集预缓冲失败自动重试（1.2.4）
 
 构建走 GitHub Actions（macOS runner，Xcode 27.2）：
-checkout 上游固定 commit → apply 三段补丁 → XcodeGen 生成工程 →
+checkout 上游固定 commit → apply 四段补丁 → XcodeGen 生成工程 →
 编 `HongguoPlugin.framework` → 打包 `hongguo.gnoixplugin`
 （`scripts/package-plugin.sh`，内含校验断言）。
 

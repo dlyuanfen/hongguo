@@ -1,0 +1,194 @@
+diff --git a/Sources/UI/PlayerSession.swift b/Sources/UI/PlayerSession.swift
+index d5d3827..8dc1b3c 100644
+--- a/Sources/UI/PlayerSession.swift
++++ b/Sources/UI/PlayerSession.swift
+@@ -145,6 +145,11 @@ final class PlayerSession: ObservableObject {
+     private var remoteCommandTokens: [(MPRemoteCommand, Any)] = []
+     #endif
+     private var prefetchStarted = false
++    /// 1.2.4: automatic playback retry (upstream often needs 2-3 manual retries on next episode).
++    private var autoRetryAttempt = 0
++    private var autoRetryTask: Task<Void, Never>?
++    private var warmRetryAttempt = 0
++    private var warmRetryTask: Task<Void, Never>?
+     private var stopped = false
+     private var lastSave = Date.distantPast
+     private var resumeAfterGesture = false
+@@ -220,8 +225,10 @@ final class PlayerSession: ObservableObject {
+         }
+     }
+ 
+-    func load(index target: Int, startAt: Double? = nil, autoPlay: Bool = true, seamless: Bool = false, checkQualityFallback: String? = nil) {
++    func load(index target: Int, startAt: Double? = nil, autoPlay: Bool = true, seamless: Bool = false, checkQualityFallback: String? = nil, autoRetryAttempt attempt: Int = 0) {
+         guard detail.episodes.indices.contains(target), !stopped else { return }
++        autoRetryTask?.cancel(); autoRetryTask = nil
++        autoRetryAttempt = attempt
+         WatchTimeTracker.shared.update(watchToken, playing: false)
+         saveProgress(flush: true)
+         requestTask?.cancel()
+@@ -381,9 +388,12 @@ final class PlayerSession: ObservableObject {
+                 if prepared != nil, saved == 0 { self.watchQueuedStart(ticket: ticket) }
+             } catch {
+                 guard let self, self.playID == ticket, !self.stopped, !Task.isCancelled else { return }
+-                self.seamlessTransition = false; self.buffering = false
+-                self.preparing = false; self.stage = "准备失败"
+-                self.error = error is CancellationError ? "播放准备已中断，请重试。" : friendlyError(error)
++                let message = error is CancellationError ? "播放准备已中断，请重试。" : friendlyError(error)
++                if error is CancellationError || !self.scheduleAutoRetry(ticket: ticket, message: message) {
++                    self.seamlessTransition = false; self.buffering = false
++                    self.preparing = false; self.stage = "准备失败"
++                    self.error = message
++                }
+             }
+         }
+     }
+@@ -530,9 +540,11 @@ final class PlayerSession: ObservableObject {
+                     guard let self, self.playID == ticket else { return }
+                     defer { self.refreshWatchTime() }
+                     if status == .failed {
+-                        self.seamlessTransition = false
+-                        self.error = "视频播放失败，请重试或选择其他集。"
+-                        self.buffering = false; self.isPlaying = false
++                        if !self.scheduleAutoRetry(ticket: ticket, message: "视频播放失败，请重试或选择其他集。") {
++                            self.seamlessTransition = false
++                            self.error = "视频播放失败，请重试或选择其他集。"
++                            self.buffering = false; self.isPlaying = false
++                        }
+                         return
+                     }
+                     if length.isFinite && length > 0 { self.duration = length }
+@@ -559,9 +571,11 @@ final class PlayerSession: ObservableObject {
+             NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+                 Task { @MainActor in
+                     guard let self, self.playID == ticket else { return }
+-                    self.seamlessTransition = false
+-                    self.error = "视频播放中断，请重试或选择其他集。"
+-                    self.pause()
++                    if !self.scheduleAutoRetry(ticket: ticket, message: "视频播放中断，请重试或选择其他集。") {
++                        self.seamlessTransition = false
++                        self.error = "视频播放中断，请重试或选择其他集。"
++                        self.pause()
++                    }
+                 }
+             },
+         ]
+@@ -716,6 +730,32 @@ final class PlayerSession: ObservableObject {
+         refreshWatchTime()
+     }
+     func retry() { load(index: index, startAt: finished ? 0 : position, autoPlay: true, seamless: false) }
++
++    /// 1.2.4: retry playback automatically with backoff instead of showing the
++    /// error page immediately. Re-fetching the play address on each attempt is
++    /// what manual retry did. Returns false when retries are exhausted or the
++    /// error is permanent, so the caller shows the manual retry UI.
++    private func scheduleAutoRetry(ticket: UUID, message: String) -> Bool {
++        guard !stopped, playID == ticket, !offlineOnly, downloadedDefinition == nil else { return false }
++        let permanent = ["编号无效", "格式无效", "格式发生变化", "不受支持", "数据过大", "下架", "无版权", "已下线"]
++        guard !permanent.contains(where: { message.contains($0) }) else { return false }
++        let delays: [Double] = [0.5, 1, 2, 3, 5]
++        guard autoRetryAttempt < delays.count else { return false }
++        let attempt = autoRetryAttempt
++        let target = index
++        let resumeAt = finished ? 0 : position
++        error = nil
++        preparing = true
++        buffering = true
++        stage = "正在自动重试（\(attempt + 1)/\(delays.count)）"
++        autoRetryTask?.cancel()
++        autoRetryTask = Task { [weak self] in
++            try? await Task.sleep(for: .seconds(delays[attempt]))
++            guard !Task.isCancelled, let self, !self.stopped, self.playID == ticket, self.index == target else { return }
++            self.load(index: target, startAt: resumeAt, autoPlay: true, seamless: self.rendered, autoRetryAttempt: attempt + 1)
++        }
++        return true
++    }
+     func suspend() {
+         // AVQueuePlayer may advance before the observation arrives on the main actor.
+         // Take ownership before discarding any pending preload.
+@@ -723,6 +763,7 @@ final class PlayerSession: ObservableObject {
+         player?.pause()
+         if let queuedItem, queuePlayer?.currentItem === queuedItem { adoptQueuedNext() }
+         queueRecovery?.cancel()
++        autoRetryTask?.cancel(); autoRetryTask = nil
+         resumeAfterGesture = false; pause(); cancelWarm(); prefetchStarted = false
+         if preparing { requestTask?.cancel(); playID = UUID(); preparing = false; seamlessTransition = false; error = "播放准备已暂停，回到前台后可重试。" }
+     }
+@@ -824,10 +865,12 @@ final class PlayerSession: ObservableObject {
+             try? await Task.sleep(for: .seconds(5))
+             guard let self, let url = self.stalledMovieURL(for: ticket) else { return }
+             if retried {
+-                self.pause()
+-                self.buffering = false
+-                self.seamlessTransition = false
+-                self.error = "下一集未能开始播放，请重试。"
++                if !self.scheduleAutoRetry(ticket: ticket, message: "下一集未能开始播放，请重试。") {
++                    self.pause()
++                    self.buffering = false
++                    self.seamlessTransition = false
++                    self.error = "下一集未能开始播放，请重试。"
++                }
+                 return
+             }
+             let replacement = AVPlayerItem(url: url)
+@@ -995,6 +1038,7 @@ final class PlayerSession: ObservableObject {
+                             await MediaPreparer.shared.unpin(cached); return
+                         }
+                         self.warmSource = nil
++                        self.warmRetryAttempt = 0
+                         self.warmStreamTicket = nil
+                         self.warmURL = cached
+                         self.warmItem = item
+@@ -1014,6 +1058,7 @@ final class PlayerSession: ObservableObject {
+                         stream.close(); return
+                     }
+                     self.warmSource = nil
++                    self.warmRetryAttempt = 0
+                     self.warmStream = stream
+                     self.warmDefinition = track.definition
+                     if self.shouldEnqueueWarmStream() {
+@@ -1036,11 +1081,28 @@ final class PlayerSession: ObservableObject {
+                     await MediaPreparer.shared.unpin(url); return
+                 }
+                 self.warmSource = nil
++                self.warmRetryAttempt = 0
+                 self.warmURL = url
+                 self.warmItem = item
+                 self.warmDefinition = track.definition
+                 self.syncQueuedNextItem()
+-            } catch { }
++            } catch {
++                // 1.2.4: prefetch failure retries with backoff instead of giving up
++                // for the whole episode; switching then hits a warm next episode.
++                guard let self, !Task.isCancelled, self.playID == ticket, !self.stopped,
++                      self.warmRetryAttempt < 5 else { return }
++                let delays: [Double] = [0.5, 1, 2, 3, 5]
++                let delay = delays[self.warmRetryAttempt]
++                self.warmRetryAttempt += 1
++                self.warmRetryTask?.cancel()
++                self.warmRetryTask = Task { [weak self] in
++                    try? await Task.sleep(for: .seconds(delay))
++                    guard !Task.isCancelled, let self, !self.stopped, self.playID == ticket else { return }
++                    self.prefetchStarted = false
++                    self.cancelWarm()
++                    self.prefetchIfReady()
++                }
++            }
+         }
+     }
+ 
+@@ -1065,6 +1127,7 @@ final class PlayerSession: ObservableObject {
+     }
+ 
+     private func cancelWarm() {
++        warmRetryTask?.cancel(); warmRetryTask = nil
+         warmSource?.cancel(); warmSource = nil
+         warmTask?.cancel(); warmTask = nil
+         warmReadTask?.cancel(); warmReadTask = nil
+@@ -1179,6 +1242,7 @@ final class PlayerSession: ObservableObject {
+         sleepTimer.stop()
+         teardownRemoteCommands()
+         requestTask?.cancel(); requestTask = nil
++        autoRetryTask?.cancel(); autoRetryTask = nil
+         qualityNoticeTask?.cancel(); qualityNoticeTask = nil; qualityNotice = nil
+         cancelWarm()
+         playID = UUID()
