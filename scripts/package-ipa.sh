@@ -14,11 +14,11 @@ OUT="${2:-build/hongguo.ipa}"
 if command -v plutil >/dev/null 2>&1; then
   [ "$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")" = "com.dlyuanfen.hongguo" ] \
     || { echo "bundle id mismatch" >&2; plutil -p "$APP/Info.plist" >&2; exit 1; }
-  [ "$(plutil -extract CFBundleShortVersionString raw "$APP/Info.plist")" = "1.2.5" ] \
-    || { echo "version mismatch (expected 1.2.5)" >&2; exit 1; }
+  [ "$(plutil -extract CFBundleShortVersionString raw "$APP/Info.plist")" = "1.2.6" ] \
+    || { echo "version mismatch (expected 1.2.6)" >&2; exit 1; }
   [ "$(plutil -extract CFBundleDisplayName raw "$APP/Info.plist")" = "红果" ] \
     || { echo "display name mismatch" >&2; exit 1; }
-  echo "Info.plist OK: com.dlyuanfen.hongguo 1.2.5 红果"
+  echo "Info.plist OK: com.dlyuanfen.hongguo 1.2.6 红果"
 fi
 [ -f "$APP/Assets.car" ] || { echo "Assets.car missing (icon/brand assets)" >&2; exit 1; }
 for js in BufferRuntime PureSign PlayerSignV5 UpstreamVideoTab; do

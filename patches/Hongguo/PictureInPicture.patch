@@ -1,14 +1,22 @@
+diff --git a/Sources/UI/PlayerSurface.swift b/Sources/UI/PlayerSurface.swift
+index af84c1a..163f5c4 100644
 --- a/Sources/UI/PlayerSurface.swift
 +++ b/Sources/UI/PlayerSurface.swift
-@@ -20,6 +20,7 @@
+@@ -1,3 +1,4 @@
++import AVFoundation
+ import AVKit
+ import Combine
+ import SwiftUI
+@@ -20,6 +21,8 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
      private var automaticPiPSubscription: AnyCancellable?
      private var backgroundPlaybackSubscription: AnyCancellable?
      private var playerSubscription: AnyCancellable?
 +    private var foregroundObserver: NSObjectProtocol?
++    private var activeObserver: NSObjectProtocol?
      private var automaticPiPEnabled = false
      private var videoLayerAttached = true
      private var manualPiPWaitingForAvailability = false
-@@ -58,6 +59,14 @@
+@@ -58,6 +61,19 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
          backgroundPlaybackSubscription = session.app.$backgroundPlayback.sink { [weak self] _ in
              self?.refreshAutomaticPiP()
          }
@@ -19,46 +27,95 @@
 +        ) { [weak self] _ in
 +            Task { @MainActor in self?.restoreInlinePlayback() }
 +        }
++        activeObserver = NotificationCenter.default.addObserver(
++            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
++        ) { [weak self] _ in
++            Task { @MainActor in self?.restoreInlinePlayback() }
++        }
 +        refreshAutomaticPiP()
      }
  
      func unbind() {
-@@ -68,6 +77,8 @@
+@@ -68,6 +84,10 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
          playerSubscription = nil
          automaticPiPSubscription = nil
          backgroundPlaybackSubscription = nil
 +        if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
 +        foregroundObserver = nil
++        if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }
++        activeObserver = nil
          view.playerLayer.player = nil
          videoLayerAttached = true
          automaticPiPEnabled = false
-@@ -161,6 +172,25 @@
+@@ -89,14 +109,22 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
+ 
+     private func refreshAutomaticPiP() {
+         guard let app = session?.app else { return }
+-        setAutomaticPiP(app.automaticPictureInPicture && !app.backgroundPlayback)
++        // 小窗播放 is independent of 后台播放: enabling PiP alone must be enough.
++        // Background playback remains a separate audio-only mode.
++        setAutomaticPiP(app.automaticPictureInPicture)
+     }
+ 
+     private func setAutomaticPiP(_ enabled: Bool) {
+         automaticPiPEnabled = enabled
+         pip?.canStartPictureInPictureAutomaticallyFromInline = enabled
+         if enabled {
++            // PiP needs an active playback audio session and an attached video
++            // layer; activate both here so it does not depend on 后台播放.
++            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
++            try? AVAudioSession.sharedInstance().setActive(true)
++            if !videoLayerAttached { setVideoLayerAttached(true) }
+             _ = preparePiPController()
++            pip?.canStartPictureInPictureAutomaticallyFromInline = true
+         } else if !pipStarting && !pipActive {
+             // AVKit's inline flag alone does not veto automatic entry for all layouts.
+             releasePiPController()
+@@ -161,6 +189,43 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
          manualPiPStartTimeout = nil
      }
  
 +    /// Called when the app returns to the foreground: leave PiP and resume on the original
-+    /// inline player, clearing the placeholder. Safe to call repeatedly.
++    /// inline player, clearing the placeholder. Safe to call repeatedly. The stop request
++    /// is issued unconditionally (not gated on isPictureInPictureActive, which can lag
++    /// during the foreground transition) and retried once if the window is still up.
 +    func restoreInlinePlayback() {
-+        if pipActive || pipStarting {
-+            if let pip, pip.isPictureInPictureActive {
-+                pip.stopPictureInPicture()
-+            }
-+            // Clear the placeholder immediately; didStop confirms afterwards.
-+            pipStarting = false
-+            if pipActive {
-+                pipActive = false
-+                session?.setPictureInPicture(false)
-+            }
++        guard pipActive || pipStarting || pip?.isPictureInPictureActive == true else {
++            if videoLayerAttached { view.playerLayer.player = session?.player }
++            return
 +        }
-+        if videoLayerAttached { view.playerLayer.player = session?.player }
-+        if automaticPiPEnabled { _ = preparePiPController() }
++        pip?.stopPictureInPicture()
++        pipStarting = false
++        if pipActive {
++            pipActive = false
++            session?.setPictureInPicture(false)
++        }
++        if !videoLayerAttached { setVideoLayerAttached(true) }
++        view.playerLayer.player = session?.player
++        session?.resumeInlinePlayback()
++        if automaticPiPEnabled {
++            _ = preparePiPController()
++            pip?.canStartPictureInPictureAutomaticallyFromInline = true
++        }
 +        updatePiPAvailability()
++        Task { @MainActor [weak self] in
++            try? await Task.sleep(for: .milliseconds(450))
++            guard let self, UIApplication.shared.applicationState == .active,
++                  self.pip?.isPictureInPictureActive == true else { return }
++            self.pip?.stopPictureInPicture()
++            if self.pipActive {
++                self.pipActive = false
++                self.session?.setPictureInPicture(false)
++            }
++            self.view.playerLayer.player = self.session?.player
++            self.session?.resumeInlinePlayback()
++        }
 +    }
 +
      private func finishPictureInPicture() {
          clearManualPiPRequest()
          pipStarting = false
-@@ -168,7 +198,15 @@
+@@ -168,7 +233,15 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
              pipActive = false
              session?.setPictureInPicture(false)
          }
@@ -75,7 +132,7 @@
          updatePiPAvailability()
          if UIApplication.shared.applicationState == .background { closedInBackground?() }
      }
-@@ -203,7 +241,18 @@
+@@ -203,7 +276,18 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
      }
      nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
                                                  restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
@@ -95,9 +152,11 @@
          completionHandler(true)
      }
  }
+diff --git a/Sources/UI/PlayerView.swift b/Sources/UI/PlayerView.swift
+index eb963d5..7761175 100644
 --- a/Sources/UI/PlayerView.swift
 +++ b/Sources/UI/PlayerView.swift
-@@ -158,6 +158,7 @@
+@@ -158,24 +158,33 @@ struct PlayerScreen: View {
                  session.setSceneActive(phase == .active)
                  if phase == .active {
                      surface.setVideoLayerAttached(true)
@@ -105,7 +164,51 @@
                      if !dragging && !sliding { session.releaseGesture() }
                      return
                  }
-@@ -828,7 +829,7 @@
+                 guard phase == .background, !surface.pipActive, !surface.pipStarting else { return }
++                if model.automaticPictureInPicture {
++                    // 小窗优先且独立于后台播放: keep the video layer attached and
++                    // playback running so AVKit can start automatic PiP. Only if PiP
++                    // does not come up do we fall back to background audio / suspend.
++                    Task { @MainActor in
++                        try? await Task.sleep(for: .milliseconds(1500))
++                        guard UIApplication.shared.applicationState == .background,
++                              !surface.pipActive, !surface.pipStarting else { return }
++                        if model.backgroundPlayback {
++                            surface.setVideoLayerAttached(false)
++                        } else {
++                            session.suspend()
++                        }
++                    }
++                    return
++                }
+                 if model.backgroundPlayback {
+                     // Keep audio playing in background by detaching the video layer while offscreen.
+                     surface.setVideoLayerAttached(false)
+                     return
+                 }
+-                if !model.automaticPictureInPicture {
+-                    session.suspend()
+-                    return
+-                }
+-                // Give AVKit time to start automatic PiP before pausing background playback.
+-                Task { @MainActor in
+-                    try? await Task.sleep(for: .milliseconds(700))
+-                    if UIApplication.shared.applicationState == .background, !surface.pipActive, !surface.pipStarting, !model.backgroundPlayback { session.suspend() }
+-                }
++                session.suspend()
+             }
+             .onChange(of: landscape) { _ in
+                 speedsVisible = false
+@@ -660,7 +669,7 @@ struct PlayerScreen: View {
+             Color.black.opacity((session.rendered || session.seamlessTransition) ? 0 : 1)
+                 .animation(session.rendered ? Animation.easeOut(duration: 0.24) : nil, value: session.rendered)
+             if !session.rendered && !session.seamlessTransition && (dragging || sliding) { EpisodePlaceholder(number: session.episode.index, title: session.detail.drama.title) }
+-            if surface.pipActive {
++            if surface.pipActive && UIApplication.shared.applicationState != .active {
+                 VStack(spacing: 10) { Image(systemName: "pip").font(.system(size: 34)); Text("正在小窗播放").font(.subheadline) }.foregroundStyle(.white.opacity(0.6))
+             }
+         }
+@@ -828,7 +837,7 @@ struct PlayerScreen: View {
              PlayerSystemStatusView()
              landscapeQuality
              if surface.pipPossible {
@@ -114,7 +217,7 @@
              }
              Button {
                  moreSubview = .main
-@@ -1080,19 +1081,27 @@
+@@ -1080,19 +1089,27 @@ struct PlayerScreen: View {
          .presentationDragIndicator(.visible)
      }
  
@@ -145,9 +248,11 @@
              },
              onCleanScreen: {
                  if landscape {
+diff --git a/Sources/UI/PlayerMoreSheet.swift b/Sources/UI/PlayerMoreSheet.swift
+index 8ca97a2..8b5340a 100644
 --- a/Sources/UI/PlayerMoreSheet.swift
 +++ b/Sources/UI/PlayerMoreSheet.swift
-@@ -245,7 +245,7 @@
+@@ -245,7 +245,7 @@ struct PlayerMoreSheet: View {
  
                  actionTile(
                      icon: pipActive ? "pip.exit" : "pip.enter",
@@ -156,3 +261,22 @@
                      active: pipActive,
                      enabled: pipPossible,
                      id: "player.more.pip"
+diff --git a/Sources/UI/PlayerSession.swift b/Sources/UI/PlayerSession.swift
+index 8dc1b3c..2ac59ef 100644
+--- a/Sources/UI/PlayerSession.swift
++++ b/Sources/UI/PlayerSession.swift
+@@ -767,6 +767,14 @@ final class PlayerSession: ObservableObject {
+         resumeAfterGesture = false; pause(); cancelWarm(); prefetchStarted = false
+         if preparing { requestTask?.cancel(); playID = UUID(); preparing = false; seamlessTransition = false; error = "播放准备已暂停，回到前台后可重试。" }
+     }
++    /// Foreground restore from PiP: continue playing on the inline player if
++    /// playback was intended (not user-paused).
++    func resumeInlinePlayback() {
++        guard !stopped, desiredAutoPlay else { return }
++        currentStream?.resume()
++        player?.playImmediately(atRate: playbackRate)
++    }
++
+     func setPictureInPicture(_ active: Bool) {
+         pictureInPicture = active
+         refreshWatchTime()
