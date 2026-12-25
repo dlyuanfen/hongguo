@@ -114,3 +114,71 @@ targets:
         OTHER_LDFLAGS: "-lz"
     dependencies:
       - target: GnoixPluginKit
+  # 红果独立 IPA（1.2.3，与插件同版本同代码同 UI，小房子导航保留）。
+  # 不链 GnoixPluginKit：入口是 Sources/HongguoApp 的 @main，
+  # 根视图走同模块的 HongguoPluginBridge；存储不注入 override，
+  # HongguoPaths 回落 App 自己沙盒，与插件数据互不相通。
+  Hongguo:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/HongguoApp
+      - path: ../Hongguo/Sources
+        excludes:
+          - "Networking/*.js"
+          - "Media/README.md"
+          - "Networking/VERIFICATION.md"
+      - path: ../Hongguo/Resources/Assets.xcassets
+      - path: Resources/HongguoJS
+        type: folder
+      - path: Resources/Licenses
+        type: folder
+    info:
+      path: Resources/AppInfo.plist
+      properties:
+        CFBundleDevelopmentRegion: zh_CN
+        CFBundleDisplayName: 红果
+        CFBundleExecutable: Hongguo
+        CFBundleIdentifier: com.dlyuanfen.hongguo
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleName: Hongguo
+        CFBundlePackageType: APPL
+        CFBundleShortVersionString: "1.2.3"
+        CFBundleVersion: "6"
+        LSRequiresIPhoneOS: true
+        MinimumOSVersion: "16.0"
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIRequiresFullScreen: true
+        UIBackgroundModes:
+          - audio
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: false
+        NSLocalNetworkUsageDescription: 用于发现同一局域网内的 DLNA 电视，在你选择设备后投放当前剧集。
+        NSPhotoLibraryAddUsageDescription: 用于把红果账号登录二维码保存到相册，便于在另一台设备上扫码。
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dlyuanfen.hongguo
+        PRODUCT_NAME: Hongguo
+        MARKETING_VERSION: "1.2.3"
+        CURRENT_PROJECT_VERSION: "6"
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        BUILD_LIBRARY_FOR_DISTRIBUTION: NO
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: targeted
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        SUPPORTED_PLATFORMS: iphoneos
+        ARCHS: arm64
+        ONLY_ACTIVE_ARCH: NO
+        SKIP_INSTALL: NO
+        CODE_SIGNING_ALLOWED: NO
+        INFOPLIST_FILE: Resources/AppInfo.plist
+        GENERATE_INFOPLIST_FILE: NO
+        OTHER_LDFLAGS: "-lz"

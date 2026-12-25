@@ -10,6 +10,11 @@
 完成（manifest 的 updateURL 指向本仓库 raw `update.json`），
 不走上游全能签/IPA 通道。
 
+同一 Release 另有独立版 `hongguo.ipa`（bundle
+`com.dlyuanfen.hongguo`，与插件同版本同 UI、小房子导航保留，
+无签名需自行签名安装；数据在 App 自己沙盒，与插件互不相通）。
+IPA 更新通道为本仓库 raw `update-ipa.json`。
+
 ## 与上游的差异（只改这些，其余原样）
 
 - **底栏小房子导航**：底部导航整条取消。首页沉浸流里继续播放框
