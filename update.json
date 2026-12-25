@@ -1,10 +1,10 @@
 {
   "apiVersion": 1,
-  "changelog": "去除下滑闪封面。",
-  "downloadURL": "https://github.com/dlyuanfen/hongguo/releases/download/v1.2.3/hongguo.gnoixplugin",
+  "changelog": "下一集播放失败自动重试（最多5次，不弹错误页）；看当前集时自动预缓冲下一集，预缓冲失败自动重试。未经手机验证。",
+  "downloadURL": "https://github.com/dlyuanfen/hongguo/releases/download/v1.2.4/hongguo.gnoixplugin",
   "id": "hongguo",
   "name": "红果",
-  "sha256": "9b08676987bb26d576f9b43578d55b4e09aa6339a38216fef45030276ff4ac95",
-  "size": 6183186,
-  "version": "1.2.3"
+  "sha256": "30cbcb6b4eeaea6d5be3bb5a6e2c95b5957a4221328483d38c18e57a6a5bbec8",
+  "size": 6188917,
+  "version": "1.2.4"
 }
