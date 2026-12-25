@@ -1,1 +1,10 @@
-{"apiVersion": 1, "changelog": "红果独立 IPA，与插件 1.2.4 同版本同 UI；下一集失败自动重试、自动预缓冲下一集。数据与插件独立。未经手机验证。", "downloadURL": "https://github.com/dlyuanfen/hongguo/releases/download/v1.2.4/hongguo.ipa", "id": "hongguo", "name": "红果", "sha256": "6fac0425e2174863494d8f2e41517cdad869eaa3cee481de9d8e25943ea221e7", "size": 5208723, "version": "1.2.4"}
+{
+  "apiVersion": 1,
+  "changelog": "红果独立 IPA，与插件 1.2.5 同版本。小窗播放改造：开启后不立即弹出，切换应用或进入后台时自动进入画中画，返回应用时自动恢复原播放器，反复进出后台均可生效。数据与插件独立。未经真机验证。",
+  "downloadURL": "https://github.com/dlyuanfen/hongguo/releases/download/v1.2.5/hongguo.ipa",
+  "id": "hongguo",
+  "name": "红果",
+  "sha256": "2a2cf21e02fc942301f3fcf76f09d3d962b39d5ac04873796be90cfe6c603107",
+  "size": 5207999,
+  "version": "1.2.5"
+}
