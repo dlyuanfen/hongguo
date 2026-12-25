@@ -27,6 +27,12 @@ IPA 更新通道为本仓库 raw `update-ipa.json`。
 - **返回应用自动恢复**：返回应用时主动退出画中画并恢复至
   原播放器继续播放，清除「正在小窗播放」占位，无需手动
   将小窗缩回播放器。
+- **季数显示与选季**：首页沉浸流状态条移除热度数值，改为
+  显示「共N季」；点按弹出紧凑选季小窗，列明每一季的集数，
+  可直接选择播放任意一季，待上线季标注上线信息。首页、发现、
+  榜单与详情的剧名后同步标注总季数；详情页提供选季入口，
+  待上线季可预约（已登录走官方账号预约，未登录为本机预约），
+  最后一季播放结束后可预约下一季。
 - 插件版受 Gnoix 宿主后台与画中画能力限制，实际效果以宿主
   支持为准；独立 IPA 版完整生效。
 - 未经真机验证。
@@ -82,9 +88,12 @@ IPA 更新通道为本仓库 raw `update-ipa.json`。
    下一集预缓冲失败自动重试（1.2.4）
 5. `patches/Hongguo/PictureInPicture.patch` — 小窗播放自动模式：
    开关化、切后台自动进入、返回自动恢复、与后台播放解耦（1.2.5–1.2.6）
+6. `patches/Hongguo/SeasonInfo.patch` — 季数显示与选季：首页
+   状态条以「共N季」替代热度、紧凑选季小窗、剧名季数标注、
+   详情选季与下一季预约（1.2.6）
 
 构建走 GitHub Actions（macOS runner，Xcode 27.2）：
-checkout 上游固定 commit → apply 五段补丁 → XcodeGen 生成工程 →
+checkout 上游固定 commit → apply 六段补丁 → XcodeGen 生成工程 →
 编 `HongguoPlugin.framework` → 打包 `hongguo.gnoixplugin`
 （`scripts/package-plugin.sh`，内含校验断言）。
 

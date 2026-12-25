@@ -1,0 +1,458 @@
+diff --git a/Sources/UI/DetailView.swift b/Sources/UI/DetailView.swift
+index cff3c40..4d84a47 100644
+--- a/Sources/UI/DetailView.swift
++++ b/Sources/UI/DetailView.swift
+@@ -218,11 +218,14 @@ struct DetailView: View {
+ 
+                 VStack(alignment: .leading, spacing: 0) {
+                     VStack(alignment: .leading, spacing: 5) {
+-                        Text(current.title)
+-                            .font(.title3.bold())
+-                            .foregroundStyle(model.appearance.ink)
+-                            .lineLimit(2)
+-                            .fixedSize(horizontal: false, vertical: true)
++                        HStack(alignment: .firstTextBaseline, spacing: 5) {
++                            Text(current.title)
++                                .font(.title3.bold())
++                                .foregroundStyle(model.appearance.ink)
++                                .lineLimit(2)
++                                .fixedSize(horizontal: false, vertical: true)
++                            SeasonCountLabel(drama: current)
++                        }
+                         HStack(spacing: 5) {
+                             Text(episodesText)
+                                 .foregroundStyle(model.appearance.muted)
+@@ -305,6 +308,7 @@ struct DetailView: View {
+             if let cast = detail?.cast, !cast.isEmpty { castSection(cast) }
+             if loading { ProgressView("正在获取完整选集…").frame(maxWidth: .infinity).padding(30) }
+             if let error { FailureView(message: error) { Task { await load() } } }
++            seasonPickerSection
+             if !related.isEmpty { relatedSection }
+         }
+     }
+@@ -400,6 +404,67 @@ struct DetailView: View {
+         .accessibilityIdentifier("detail.favorite")
+     }
+ 
++    /// Explicit season switcher: every 第N季 from the related-works plan plus
++    /// the current drama, sorted; an upcoming season offers reservation
++    /// (official account reservation when signed in, local otherwise).
++    /// Hidden when the plan has no multi-season data — no fake entry.
++    @ViewBuilder private var seasonPickerSection: some View {
++        let seasons = Dictionary(related.filter { $0.seasonNumber > 0 }.map { ($0.seasonNumber, $0) }) { first, _ in first }
++        let currentNumber = RelatedWorks.parseSeasonNumber(drama.title)
++        let total = max(currentNumber, seasons.keys.max() ?? 0)
++        if total >= 2 {
++            VStack(alignment: .leading, spacing: 12) {
++                SectionHeading(title: "选季", subtitle: "共\(total)季")
++                ScrollView(.horizontal, showsIndicators: false) {
++                    HStack(spacing: 8) {
++                        ForEach(1...total, id: \.self) { number in
++                            seasonChip(number: number, work: seasons[number], isCurrent: number == currentNumber)
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    @ViewBuilder private func seasonChip(number: Int, work: RelatedWork?, isCurrent: Bool) -> some View {
++        let label = "第\(number)季"
++        if isCurrent {
++            seasonChipLabel(text: label, filled: true)
++        } else if let work, work.upcoming {
++            let reserved = account.authenticated ? account.isReserved(work.id) : localReservations.contains(work.id)
++            Button {
++                if account.authenticated {
++                    let owner = account.playbackToken
++                    reservationChange = reserved ? .cancel(work.drama, owner: owner) : .reserve(work, owner: owner)
++                } else {
++                    reservationChange = reserved ? .removeLocal(work.drama) : .local(work)
++                }
++            } label: {
++                seasonChipLabel(text: reserved ? "\(label) · 已预约" : "\(label) · 预约", filled: false)
++            }
++            .buttonStyle(.plain)
++            .disabled(account.busy)
++            .accessibilityLabel(reserved ? "取消\(label)预约" : "预约\(label)")
++        } else if let work {
++            NavigationLink { DetailView(drama: work.drama) } label: {
++                seasonChipLabel(text: label, filled: false)
++            }
++            .buttonStyle(.plain)
++        } else {
++            seasonChipLabel(text: label, filled: false).opacity(0.45)
++        }
++    }
++
++    private func seasonChipLabel(text: String, filled: Bool) -> some View {
++        Text(text)
++            .font(.subheadline.weight(.semibold))
++            .foregroundStyle(filled ? Color.white : model.appearance.ink)
++            .lineLimit(1)
++            .padding(.horizontal, 14).padding(.vertical, 8)
++            .background(filled ? model.appearance.accent : model.appearance.surface, in: Capsule())
++            .overlay(Capsule().stroke(filled ? Color.clear : model.appearance.muted.opacity(0.3), lineWidth: 0.75))
++    }
++
+     /// Other seasons and same-IP works. An on-line work opens; an upcoming one can be reserved.
+     private var relatedSection: some View {
+         VStack(alignment: .leading, spacing: 12) {
+diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
+index eb8ee94..8404f37 100644
+--- a/Sources/UI/DiscoveryViews.swift
++++ b/Sources/UI/DiscoveryViews.swift
+@@ -283,7 +283,7 @@ struct HomeView: View {
+                 LinearGradient(colors: [.clear, .black.opacity(0.86)], startPoint: .top, endPoint: .bottom)
+                 VStack(alignment: .leading, spacing: 7) {
+                     Text("今日推荐").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+-                    Text(drama.title).font(.title3.bold()).foregroundStyle(.white).lineLimit(2)
++                    HStack(alignment: .firstTextBaseline, spacing: 5) { Text(drama.title).font(.title3.bold()).foregroundStyle(.white).lineLimit(2); SeasonCountLabel(drama: drama, color: .white.opacity(0.75)) }
+                     HStack { Text(drama.episodeCount > 0 ? "全 \(drama.episodeCount) 集" : "精彩短剧").font(.caption).foregroundStyle(.white.opacity(0.8)); Spacer(); Button { model.play(drama) } label: { Label("立即播放", systemImage: "play.fill").font(.caption.bold()).padding(.horizontal, 13).padding(.vertical, 10).background(.white, in: Capsule()).foregroundStyle(Color(hex: 0xA9341F)) }.buttonStyle(.plain) }
+                 }.padding(18)
+             }.frame(height: 210).clipShape(RoundedRectangle(cornerRadius: 20))
+@@ -999,6 +999,8 @@ private struct ImmersivePage: View {
+     @EnvironmentObject private var library: LibraryStore
+     @ObservedObject private var account = AccountService.shared
+     @State private var summaryExpanded = false
++    @State private var showSeasons = false
++    @ObservedObject private var seasonStore = SeasonCountStore.shared
+ 
+     private var picture: some View {
+         Color.black.overlay {
+@@ -1068,6 +1070,10 @@ private struct ImmersivePage: View {
+             }
+             if !commentsOpen { chrome }
+         }.animation(.easeOut(duration: 0.2), value: preview.holding)
++        .sheet(isPresented: $showSeasons) {
++            SeasonPickerSheet(drama: drama) { playFull() }
++                .environmentObject(model)
++        }
+     }
+ 
+     @ViewBuilder private var chrome: some View {
+@@ -1097,6 +1103,7 @@ private struct ImmersivePage: View {
+                             .lineLimit(2)
+                             .multilineTextAlignment(.leading)
+                             .shadow(color: .black.opacity(0.55), radius: 4, y: 1)
++                        SeasonCountLabel(drama: drama, color: .white.opacity(0.8))
+                         Image(systemName: "chevron.right")
+                             .font(.system(size: 11, weight: .bold))
+                             .foregroundStyle(.white.opacity(0.95))
+@@ -1149,10 +1156,6 @@ private struct ImmersivePage: View {
+     private var detail: DramaDetail? { active ? preview.detail : nil }
+     private var previewEpisode: Episode? { detail?.episodes.first { $0.id == preview.episodeID } }
+     private var totalEpisodes: Int { detail?.episodes.count ?? drama.episodeCount }
+-    private var heatLabel: String {
+-        guard active, let detail = preview.detail else { return "" }
+-        return SeriesMetricFormat.heatDisplay(hotScore: detail.hotScore, heatText: detail.heatText)
+-    }
+     private var watchedEntry: LibraryEntry? { model.watchedEntry(for: drama) }
+ 
+     private func continueEpisodeNumber(for saved: LibraryEntry?) -> Int? {
+@@ -1180,20 +1183,31 @@ private struct ImmersivePage: View {
+                 .font(.system(size: 11, weight: .semibold))
+                 .foregroundStyle(.white.opacity(0.92))
+                 .lineLimit(1)
+-            if !heatLabel.isEmpty {
++            if active, let seasonTotal = seasonStore.feedTotal(for: drama) {
+                 Text("|")
+                     .font(.system(size: 10))
+                     .foregroundStyle(.white.opacity(0.4))
+-                Text("\(heatLabel)热播")
+-                    .font(.system(size: 11, weight: .semibold))
+-                    .foregroundStyle(Color(hex: 0xFFD0B8))
+-                    .lineLimit(1)
++                Button { showSeasons = true } label: {
++                    HStack(spacing: 2) {
++                        Text("共\(seasonTotal)季")
++                            .font(.system(size: 11, weight: .semibold))
++                            .foregroundStyle(Color(hex: 0xFFD0B8))
++                            .lineLimit(1)
++                        Image(systemName: "chevron.up.chevron.down")
++                            .font(.system(size: 8, weight: .semibold))
++                            .foregroundStyle(Color(hex: 0xFFD0B8).opacity(0.8))
++                    }
++                    .contentShape(Rectangle())
++                }
++                .buttonStyle(.plain)
++                .accessibilityLabel("共\(seasonTotal)季，点按选季")
+             }
+         }
+         .padding(.horizontal, 8)
+         .padding(.vertical, 4)
+         .background(.black.opacity(0.46), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(.white.opacity(0.14), lineWidth: 0.75))
++        .task(id: active ? drama.id : "") { if active { seasonStore.loadForFeed(drama) } }
+     }
+ 
+     private func playButton(episodeNumber: Int?) -> some View {
+@@ -1756,7 +1770,7 @@ struct DramaListRow: View {
+             HStack(alignment: .top, spacing: 14) {
+                 PosterView(drama: drama).frame(width: 88)
+                 VStack(alignment: .leading, spacing: 9) {
+-                    Text(drama.title).font(.headline).foregroundStyle(model.appearance.ink).lineLimit(2)
++                    HStack(alignment: .firstTextBaseline, spacing: 5) { Text(drama.title).font(.headline).foregroundStyle(model.appearance.ink).lineLimit(2); SeasonCountLabel(drama: drama) }
+                     if drama.episodeCount > 0 { Text("全 \(drama.episodeCount) 集").font(.caption).foregroundStyle(model.appearance.accent) }
+                     Text(drama.summary.isEmpty ? "点开查看剧集，开启一段新故事。" : drama.summary).font(.caption).foregroundStyle(model.appearance.muted).lineLimit(3)
+                     Label("查看选集", systemImage: "play.circle").font(.caption.weight(.semibold)).foregroundStyle(model.appearance.accent)
+diff --git a/Sources/UI/RankView.swift b/Sources/UI/RankView.swift
+index 9613f6e..2369d4a 100644
+--- a/Sources/UI/RankView.swift
++++ b/Sources/UI/RankView.swift
+@@ -194,10 +194,13 @@ private struct DramaRankList: View {
+                                 }
+                             }
+ 
+-                        Text(entry.drama.title)
+-                            .font(.system(size: 13, weight: .bold))
+-                            .foregroundStyle(model.appearance.ink)
+-                            .lineLimit(1)
++                        HStack(alignment: .firstTextBaseline, spacing: 4) {
++                            Text(entry.drama.title)
++                                .font(.system(size: 13, weight: .bold))
++                                .foregroundStyle(model.appearance.ink)
++                                .lineLimit(1)
++                            SeasonCountLabel(drama: entry.drama)
++                        }
+                         Text(entry.drama.episodeCount > 0 ? "全 \(entry.drama.episodeCount) 集" : "查看剧集")
+                             .font(.system(size: 11))
+                             .foregroundStyle(model.appearance.muted)
+@@ -227,11 +230,14 @@ private struct DramaRankList: View {
+             PosterView(drama: entry.drama).frame(width: 72)
+ 
+             VStack(alignment: .leading, spacing: 5) {
+-                Text(entry.drama.title)
+-                    .font(.subheadline.weight(.bold))
+-                    .foregroundStyle(model.appearance.ink)
+-                    .lineLimit(2)
+-                    .multilineTextAlignment(.leading)
++                HStack(alignment: .firstTextBaseline, spacing: 5) {
++                    Text(entry.drama.title)
++                        .font(.subheadline.weight(.bold))
++                        .foregroundStyle(model.appearance.ink)
++                        .lineLimit(2)
++                        .multilineTextAlignment(.leading)
++                    SeasonCountLabel(drama: entry.drama)
++                }
+                 let facts = [entry.heat, entry.drama.episodeCount > 0 ? "全 \(entry.drama.episodeCount) 集" : ""]
+                     .filter { !$0.isEmpty }
+                     .joined(separator: " · ")
+diff --git a/Sources/UI/SeasonInfo.swift b/Sources/UI/SeasonInfo.swift
+new file mode 100644
+index 0000000..60c3d48
+--- /dev/null
++++ b/Sources/UI/SeasonInfo.swift
+@@ -0,0 +1,199 @@
++// SPDX-License-Identifier: GPL-3.0-only
++import SwiftUI
++
++/// One season of a drama for the compact season picker.
++struct SeasonEntry: Identifiable {
++    let number: Int
++    let episodes: Int
++    let work: RelatedWork?
++    let isCurrent: Bool
++    var id: Int { number }
++    var upcoming: Bool { work?.upcoming ?? false }
++}
++
++/// Season totals and per-season entries (「共N季」).
++///
++/// The catalogue payload carries no season total, so the data comes from the
++/// related-works plan (the same data behind the detail page's season cards),
++/// resolved through `RelatedWorks.seasonChoices`. Title labels only look up
++/// dramas whose title already carries a season marker, which keeps lists
++/// from firing a request per card; the home feed's active page always looks
++/// up so 「共N季」 can replace the heat label. Totals are cached in memory
++/// and persisted across launches; entries stay in memory.
++@MainActor
++final class SeasonCountStore: ObservableObject {
++    static let shared = SeasonCountStore()
++
++    @Published private(set) var totals: [String: Int] = [:]
++    @Published private(set) var entries: [String: [SeasonEntry]] = [:]
++    private var inFlight: Set<String> = []
++    private var queue: [Drama] = []
++    private var active = 0
++    private let defaultsKey = "seasonCountCache.v1"
++
++    private init() {
++        if let saved = UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: Int] {
++            totals = saved
++        }
++    }
++
++    /// Season total when known and multi-season; nil hides the title label.
++    func total(for drama: Drama) -> Int? {
++        guard let total = totals[drama.id], total >= 2 else { return nil }
++        return total
++    }
++
++    /// Season total for the feed pill, single season included; nil while unknown.
++    func feedTotal(for drama: Drama) -> Int? {
++        totals[drama.id]
++    }
++
++    func loadIfNeeded(_ drama: Drama) {
++        guard totals[drama.id] == nil, RelatedWorks.parseSeasonNumber(drama.title) > 0 else { return }
++        enqueue(drama)
++    }
++
++    /// Feed pill / picker: always resolve, marker or not.
++    func loadForFeed(_ drama: Drama) {
++        guard entries[drama.id] == nil else { return }
++        enqueue(drama)
++    }
++
++    private func enqueue(_ drama: Drama) {
++        guard !inFlight.contains(drama.id) else { return }
++        inFlight.insert(drama.id)
++        queue.append(drama)
++        pump()
++    }
++
++    private func pump() {
++        while active < 4, !queue.isEmpty {
++            let drama = queue.removeFirst()
++            active += 1
++            Task {
++                let works = (try? await DramaAPI.shared.related(id: drama.id)) ?? []
++                let choices = RelatedWorks.seasonChoices(currentID: drama.id, title: drama.title, works: works)
++                if choices.isEmpty {
++                    totals[drama.id] = 1
++                    entries[drama.id] = [SeasonEntry(number: 1, episodes: drama.episodeCount, work: nil, isCurrent: true)]
++                } else {
++                    totals[drama.id] = choices.count
++                    entries[drama.id] = choices.map { choice in
++                        SeasonEntry(
++                            number: choice.number,
++                            episodes: choice.work?.drama.episodeCount ?? drama.episodeCount,
++                            work: choice.work,
++                            isCurrent: choice.work == nil
++                        )
++                    }
++                }
++                UserDefaults.standard.set(totals, forKey: defaultsKey)
++                inFlight.remove(drama.id)
++                active -= 1
++                pump()
++            }
++        }
++    }
++}
++
++/// Low-key 「· 共N季」 suffix shown after a drama title when it has 2+ seasons.
++struct SeasonCountLabel: View {
++    let drama: Drama
++    var color: Color? = nil
++    @ObservedObject private var store = SeasonCountStore.shared
++    @EnvironmentObject private var model: AppModel
++
++    var body: some View {
++        Group {
++            if let total = store.total(for: drama) {
++                Text("· 共\(total)季")
++                    .font(.caption.weight(.medium))
++                    .foregroundStyle(color ?? model.appearance.muted)
++                    .lineLimit(1)
++                    .fixedSize()
++            }
++        }
++        .task(id: drama.id) { store.loadIfNeeded(drama) }
++    }
++}
++
++/// Compact season picker: each season with its episode count; tapping a
++/// playable season plays it. Upcoming seasons are labelled; reservation
++/// stays on the detail page.
++struct SeasonPickerSheet: View {
++    let drama: Drama
++    let playCurrent: () -> Void
++    @ObservedObject private var store = SeasonCountStore.shared
++    @EnvironmentObject private var model: AppModel
++    @Environment(\.dismiss) private var dismiss
++
++    var body: some View {
++        VStack(alignment: .leading, spacing: 0) {
++            Text("共\(store.feedTotal(for: drama) ?? 1)季")
++                .font(.headline)
++                .foregroundStyle(model.appearance.ink)
++                .padding(.horizontal, 18)
++                .padding(.top, 16)
++                .padding(.bottom, 8)
++            if let seasons = store.entries[drama.id] {
++                ScrollView {
++                    VStack(spacing: 0) {
++                        ForEach(seasons) { entry in
++                            seasonRow(entry)
++                            if entry.number != seasons.last?.number {
++                                Divider().padding(.leading, 18)
++                            }
++                        }
++                    }
++                }
++            } else {
++                HStack(spacing: 8) {
++                    ProgressView()
++                    Text("正在获取季数…").font(.subheadline).foregroundStyle(model.appearance.muted)
++                }
++                .frame(maxWidth: .infinity, alignment: .leading)
++                .padding(18)
++            }
++        }
++        .frame(maxWidth: .infinity, alignment: .leading)
++        .background(model.appearance.background)
++        .presentationDetents([.height(320)])
++        .presentationDragIndicator(.visible)
++        .task(id: drama.id) { store.loadForFeed(drama) }
++    }
++
++    @ViewBuilder private func seasonRow(_ entry: SeasonEntry) -> some View {
++        let label = HStack(spacing: 8) {
++            Text("第\(entry.number)季")
++                .font(.subheadline.weight(entry.isCurrent ? .bold : .medium))
++                .foregroundStyle(model.appearance.ink)
++            if entry.isCurrent {
++                Text("当前").font(.caption2.weight(.semibold)).foregroundStyle(model.appearance.accent)
++            }
++            Spacer()
++            if entry.upcoming {
++                Text(entry.work?.releaseText.isEmpty == false ? entry.work!.releaseText : "待上线")
++                    .font(.caption).foregroundStyle(model.appearance.muted).lineLimit(1)
++            } else if entry.episodes > 0 {
++                Text("共\(entry.episodes)集").font(.caption).foregroundStyle(model.appearance.muted)
++            }
++            if !entry.upcoming {
++                Image(systemName: "play.fill").font(.caption2).foregroundStyle(model.appearance.accent)
++            }
++        }
++        .padding(.horizontal, 18)
++        .padding(.vertical, 13)
++        .contentShape(Rectangle())
++
++        if entry.upcoming {
++            label.opacity(0.55)
++        } else {
++            Button {
++                dismiss()
++                if entry.isCurrent { playCurrent() }
++                else if let work = entry.work { model.play(work.drama) }
++            } label: { label }
++            .buttonStyle(.plain)
++        }
++    }
++}
+diff --git a/Sources/UI/SharedViews.swift b/Sources/UI/SharedViews.swift
+index c701aa5..a9ed2bb 100644
+--- a/Sources/UI/SharedViews.swift
++++ b/Sources/UI/SharedViews.swift
+@@ -31,7 +31,7 @@ struct DramaPoster: View {
+                 .overlay(alignment: .bottomTrailing) {
+                     if drama.episodeCount > 0 { Text("全 \(drama.episodeCount) 集").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 4).background(.black.opacity(0.62), in: Capsule()).padding(7) }
+                 }
+-            Text(drama.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(model.appearance.ink).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
++            HStack(alignment: .firstTextBaseline, spacing: 4) { Text(drama.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(model.appearance.ink).lineLimit(2); SeasonCountLabel(drama: drama) }.frame(maxWidth: .infinity, alignment: .leading)
+         }
+     }
+ }
