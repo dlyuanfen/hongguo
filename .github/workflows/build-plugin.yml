@@ -60,7 +60,7 @@ jobs:
 
       - name: Apply Hongguo patches
         run: |
-          cd Hongguo && git apply ../hongguo-gnoix-plugin/patches/Hongguo/PluginPaths.patch && git apply ../hongguo-gnoix-plugin/patches/Hongguo/BottomNav.patch && git apply ../hongguo-gnoix-plugin/patches/Hongguo/UpdateSource.patch && git diff --stat && git apply ../hongguo-gnoix-plugin/patches/Hongguo/PlaybackRetry.patch && git apply ../hongguo-gnoix-plugin/patches/Hongguo/PictureInPicture.patch && git apply ../hongguo-gnoix-plugin/patches/Hongguo/SeasonInfo.patch
+          cd Hongguo && git apply ../hongguo-gnoix-plugin/patches/Hongguo/PluginPaths.patch && git apply ../hongguo-gnoix-plugin/patches/Hongguo/BottomNav.patch && git apply ../hongguo-gnoix-plugin/patches/Hongguo/UpdateSource.patch && git diff --stat && git apply ../hongguo-gnoix-plugin/patches/Hongguo/PlaybackRetry.patch && git apply ../hongguo-gnoix-plugin/patches/Hongguo/PictureInPicture.patch && git apply ../hongguo-gnoix-plugin/patches/Hongguo/SeasonInfo.patch && git apply ../hongguo-gnoix-plugin/patches/Hongguo/WholeLineRetry.patch
 
       - name: Install XcodeGen
         run: brew install xcodegen
