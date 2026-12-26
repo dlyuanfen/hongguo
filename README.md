@@ -1,6 +1,6 @@
 # 红果 Gnoix 插件
 
-红果短剧的 Gnoix 插件版，当前版本 **1.2.6**，基于上游
+红果短剧的 Gnoix 插件版，当前版本 **1.2.7**，基于上游
 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios)
 （commit `d43e4ed`，v0.2.3-beta.1 之后：v5 播放接口空包修复、
 下一集渐进预加载、首页三频道预加载，GPL-3.0-only）。
@@ -15,7 +15,7 @@
 无签名需自行签名安装；数据在 App 自己沙盒，与插件互不相通）。
 IPA 更新通道为本仓库 raw `update-ipa.json`。
 
-## 1.2.6 更新内容
+## 1.2.7 更新内容
 
 - **应用图标更新**：更换为 3D 软陶风格新图标，插件与独立 IPA
   同步生效，应用内品牌标识一并更新。
@@ -91,9 +91,11 @@ IPA 更新通道为本仓库 raw `update-ipa.json`。
 6. `patches/Hongguo/SeasonInfo.patch` — 季数显示与选季：首页
    状态条以「共N季」替代热度、紧凑选季小窗、剧名季数标注、
    详情选季与下一季预约（1.2.6）
+7. `patches/Hongguo/WholeLineRetry.patch` — 目录/详情整线空响应
+   恢复：官方域名轮换、匿名身份淘汰重试、诊断记录（1.2.7）
 
 构建走 GitHub Actions（macOS runner，Xcode 27.2）：
-checkout 上游固定 commit → apply 六段补丁 → XcodeGen 生成工程 →
+checkout 上游固定 commit → apply 七段补丁 → XcodeGen 生成工程 →
 编 `HongguoPlugin.framework` → 打包 `hongguo.gnoixplugin`
 （`scripts/package-plugin.sh`，内含校验断言）。
 

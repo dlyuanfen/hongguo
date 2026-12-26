@@ -1,0 +1,150 @@
+diff --git a/Sources/Networking/DramaAPI.swift b/Sources/Networking/DramaAPI.swift
+index 11ead4d..c4f26e2 100644
+--- a/Sources/Networking/DramaAPI.swift
++++ b/Sources/Networking/DramaAPI.swift
+@@ -20,7 +20,8 @@ actor DramaAPI {
+     private let delegate = ProtocolSessionDelegate()
+     private let signer: ProtocolSigner
+     private let upstreamVideoTab: UpstreamVideoTab
+-    private let deviceID: String
++    private var deviceID: String
++    private(set) var lastCatalogueTrace = ""
+     private var nextRequestAt = Date.distantPast
+     private var detailCache: [String: DramaDetail] = [:]
+     private var detailExpiry: [String: Date] = [:]
+@@ -720,6 +721,8 @@ actor DramaAPI {
+ 
+     /// 手动重置播放身份：清缓存身份，下次播放重新注册。
+     func resetPlaybackIdentity() {
++        deviceID = Self.freshCatalogueDeviceID()
++        detailCache = [:]; detailExpiry = [:]; detailOrder = []
+         successfulPlaybackIdentity = nil
+         playbackIdentityGeneration = UUID()
+         playbackIdentityStore?.removeAll()
+@@ -731,7 +734,8 @@ actor DramaAPI {
+             loadedPlaybackIdentity = true
+             successfulPlaybackIdentity = playbackIdentityStore?.load()
+         }
+-        return (successfulPlaybackIdentity != nil, lastPlaybackTrace)
++        let combined = [lastCatalogueTrace, lastPlaybackTrace].filter { !$0.isEmpty }.joined(separator: "\n")
++        return (successfulPlaybackIdentity != nil, combined)
+     }
+ 
+     /// Keep one identity throughout a lookup, including empty responses and compatibility reads.
+@@ -1094,6 +1098,7 @@ actor DramaAPI {
+         case "api5-normal-sinfonlinea.fqnovel.com": return "a"
+         case "api5-normal-sinfonlinec.fqnovel.com": return "c"
+         case "api5-normal-lf.fqnovel.com": return "lf"
++        case "api5-normal.fqnovel.com": return "n"
+         default: return host
+         }
+     }
+@@ -1164,26 +1169,70 @@ actor DramaAPI {
+         return ComicRankBatch(dramas: dramas, hasMore: ProtocolJSON.bool(cell["has_more"]) && !raw.isEmpty)
+     }
+ 
++    /// 目录/详情接口的内置官方域名（备用模块与上游代码共同确证）。
++    static let catalogueHosts = ["api5-normal-sinfonlinea.fqnovel.com", "api5-normal-sinfonlineb.fqnovel.com",
++                                 "api5-normal.fqnovel.com", "api5-normal-sinfonlinec.fqnovel.com"]
++
++    private static func freshCatalogueDeviceID() -> String {
++        let bytes = HGCrypto.random(7)
++        let value = bytes.reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
++        return String(1_000_000_000_000_000 + value % 9_000_000_000_000_000)
++    }
++
++    /// 目录/详情整线空响应恢复：首页预览正常而详情全线 0B 时，单域名+固定匿名
++    /// device_id 会被持续软拦截。先轮换内置官方域名，整轮仍空响应/传输失败则
++    /// 淘汰当前匿名身份、换新 device_id 再轮换一轮；只重试一轮。明确拒绝
++    /// （业务码、HTTP 401/403/429）立即抛出，不重试以免绕过限流。
+     private func api(path: String, body: [String: Any]? = nil, extra: [[String]] = []) async throws -> [String: Any] {
+         try Task.checkCancellation()
+-        let base: [[String]] = [["aid","8662"],["app_name","novelread"],["version_code","72232"],["version_name","7.2.2.32"],
+-            ["channel","audit"],["device_platform","android"],["device_type","audit-windows"],["os_version","12"],
+-            ["update_version_code","72232"],["device_id",deviceID],["iid","0"]]
+         let bytes = try body.map { try ProtocolJSON.data($0) }
+-        let signed = try await signer.signedRequest(baseURL: "https://api5-normal-sinfonlinea.fqnovel.com" + path,
+-            query: base + extra, body: bytes, device: ["device_id":deviceID,"version_name":"7.2.2.32"])
+-        var headers = signed.headers
+-        headers["User-Agent"] = "hongguo-web/1.0"; headers["x-tt-store-region"] = "cn-sh"; headers["x-tt-store-region-src"] = "uid"
+-        headers["passport-sdk-version"] = "5051452"; headers["sdk-version"] = "2"; headers["Accept"] = "application/json"
+-        headers["Content-Type"] = "application/json; charset=utf-8"
+-        let response = try await request(url: signed.url, body: bytes, headers: headers)
+-        let code = ProtocolJSON.integer(response["code"] ?? response["Code"])
+-        guard code == 0 else {
+-            if [1003,401].contains(code) { throw HGError.message("内容服务要求重新验证，请稍后重试") }
+-            if [110001,110002].contains(code) { throw HGError.message("内容服务暂时限制访问，请稍后重试") }
+-            throw HGError.message("内容服务暂不可用（\(code)）")
++        var trace: [String] = []
++        var lastFailure: Error = HGError.message("服务返回空响应，请稍后重试")
++        for round in 0..<2 {
++            if round == 1 {
++                guard PlaybackLineSettings.autoSwitch else { break }
++                deviceID = Self.freshCatalogueDeviceID()
++                trace.append("rotate-identity")
++            }
++            for host in Self.catalogueHosts {
++                try Task.checkCancellation()
++                do {
++                    let base: [[String]] = [["aid","8662"],["app_name","novelread"],["version_code","72232"],["version_name","7.2.2.32"],
++                        ["channel","audit"],["device_platform","android"],["device_type","audit-windows"],["os_version","12"],
++                        ["update_version_code","72232"],["device_id",deviceID],["iid","0"]]
++                    let signed = try await signer.signedRequest(baseURL: "https://" + host + path,
++                        query: base + extra, body: bytes, device: ["device_id":deviceID,"version_name":"7.2.2.32"])
++                    var headers = signed.headers
++                    headers["User-Agent"] = "hongguo-web/1.0"; headers["x-tt-store-region"] = "cn-sh"; headers["x-tt-store-region-src"] = "uid"
++                    headers["passport-sdk-version"] = "5051452"; headers["sdk-version"] = "2"; headers["Accept"] = "application/json"
++                    headers["Content-Type"] = "application/json; charset=utf-8"
++                    let response = try await request(url: signed.url, body: bytes, headers: headers)
++                    let code = ProtocolJSON.integer(response["code"] ?? response["Code"])
++                    guard code == 0 else {
++                        if [1003,401].contains(code) { throw HGError.message("内容服务要求重新验证，请稍后重试") }
++                        if [110001,110002].contains(code) { throw HGError.message("内容服务暂时限制访问，请稍后重试") }
++                        throw HGError.message("内容服务暂不可用（\(code)）")
++                    }
++                    trace.append(Self.routeLabel(host) + "=ok")
++                    lastCatalogueTrace = path + " " + trace.joined(separator: " ")
++                    return response
++                } catch is CancellationError { throw CancellationError() }
++                catch {
++                    try Task.checkCancellation()
++                    if let refusal = error as? PlaybackRefusal { throw refusal }
++                    if case .message(let text) = error as? HGError ?? .message("") {
++                        if text.hasPrefix("内容服务") { throw error }
++                        if text.contains("HTTP 401") || text.contains("HTTP 403") || text.contains("HTTP 429") { throw error }
++                        trace.append(Self.routeLabel(host) + (text.contains("空响应") ? "=0B" : "=failed"))
++                    } else {
++                        trace.append(Self.routeLabel(host) + "=transport")
++                    }
++                    lastFailure = error
++                }
++            }
+         }
+-        return response
++        lastCatalogueTrace = path + " " + trace.joined(separator: " ")
++        throw lastFailure
+     }
+ 
+     private func request(url: URL, body: Data?, headers: [String: String]) async throws -> [String: Any] {
+diff --git a/Sources/UI/SettingsView.swift b/Sources/UI/SettingsView.swift
+index 47b5eb4..2c2ff85 100644
+--- a/Sources/UI/SettingsView.swift
++++ b/Sources/UI/SettingsView.swift
+@@ -1261,7 +1261,7 @@ struct PlaybackLineSettingsView: View {
+             } header: {
+                 Text("线路状态")
+             } footer: {
+-                Text("全部线路加载失败时，自动换线会淘汰可能被风控的缓存设备身份、换新身份重试一轮。手动重置后，下次播放会重新注册身份。")
++                Text("详情或播放全部线路空响应时，自动换线会轮换官方域名，并淘汰可能被风控的缓存身份、换新身份重试一轮。手动重置后，下次打开详情与播放会重新注册身份。")
+             }
+ 
+             Section {
+@@ -1324,7 +1324,7 @@ struct PlaybackLineSettingsView: View {
+             Button("重置", role: .destructive) {
+                 Task {
+                     await DramaAPI.shared.resetPlaybackIdentity()
+-                    feedback = "播放身份已重置，下次播放重新注册"
++                    feedback = "身份已重置，下次打开详情与播放重新注册"
+                     await refresh()
+                 }
+             }
