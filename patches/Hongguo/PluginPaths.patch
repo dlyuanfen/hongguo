@@ -1,8 +1,8 @@
 diff --git a/Sources/Account/AccountService.swift b/Sources/Account/AccountService.swift
-index 89c7a81..d1e5351 100644
+index 263715e..7d4eb83 100644
 --- a/Sources/Account/AccountService.swift
 +++ b/Sources/Account/AccountService.swift
-@@ -53,7 +53,7 @@ private final class AccountTransport: NSObject, URLSessionTaskDelegate {
+@@ -54,7 +54,7 @@ private final class AccountTransport: NSObject, URLSessionTaskDelegate {
  private enum AccountVault {
      static let keyService = "com.ooiua.hongguo.ios.account-key"
      static var url: URL {
@@ -11,7 +11,7 @@ index 89c7a81..d1e5351 100644
              .appendingPathComponent("Hongguo/account-v1.enc")
      }
      static func save(_ snapshot: AccountSnapshot) throws {
-@@ -111,7 +111,7 @@ final class AccountService: ObservableObject {
+@@ -115,7 +115,7 @@ final class AccountService: ObservableObject {
      @Published private(set) var favoriteBusyIDs = Set<String>()
      @Published private(set) var pendingProgressCount = 0
      @Published private(set) var lastSyncAt: Date?
@@ -21,7 +21,7 @@ index 89c7a81..d1e5351 100644
      private var appActive = false
      private var networkAvailable: Bool?
 diff --git a/Sources/Account/AccountView.swift b/Sources/Account/AccountView.swift
-index a4a4617..de8384d 100644
+index 0a69348..0d80292 100644
 --- a/Sources/Account/AccountView.swift
 +++ b/Sources/Account/AccountView.swift
 @@ -140,7 +140,7 @@ struct AccountView: View {
@@ -33,7 +33,7 @@ index a4a4617..de8384d 100644
                          Text("登录红果账号").font(.title3.bold()).foregroundStyle(model.appearance.ink)
                          Text("登录后可同步收藏、观看历史、点赞与预约").font(.footnote).foregroundStyle(model.appearance.muted)
                          if account.busy { ProgressView().padding(.top, 4) }
-@@ -399,8 +399,8 @@ final class WebLoginModel: ObservableObject {
+@@ -402,8 +402,8 @@ final class WebLoginModel: ObservableObject {
      /// Persisted before each request, so cancelling, changing the number or restarting cannot send early.
      private static let retryKey = "smsRetryAt"
      private var retryAt: Date {
@@ -45,10 +45,16 @@ index a4a4617..de8384d 100644
  
      init() { startSMSCountdown() }
 diff --git a/Sources/Account/LocalReservations.swift b/Sources/Account/LocalReservations.swift
-index 281194c..650e358 100644
+index 281194c..0ee693c 100644
 --- a/Sources/Account/LocalReservations.swift
 +++ b/Sources/Account/LocalReservations.swift
-@@ -12,7 +12,7 @@ final class LocalReservations: NSObject, ObservableObject {
+@@ -7,12 +7,12 @@ import UserNotifications
+ final class LocalReservations: NSObject, ObservableObject {
+     static let shared = LocalReservations()
+     private static let reminderKey = "deviceReservations.reminders"
+-    private let disk = ReservationDisk(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++    private let disk = ReservationDisk(url: HongguoPaths.applicationSupport
+         .appendingPathComponent("Hongguo/device-reservations.json"))
      @Published private(set) var entries: [DeviceReservation] = []
      @Published private(set) var readFailed = false
      @Published private(set) var refreshing = false
@@ -67,10 +73,10 @@ index 281194c..650e358 100644
  
      private func cancelReminders(for records: [DeviceReservation]) {
 diff --git a/Sources/App/HongguoApp.swift b/Sources/App/HongguoApp.swift
-index 4ef6d80..b6b5353 100644
+index 4ef6d80..3b6b01d 100644
 --- a/Sources/App/HongguoApp.swift
 +++ b/Sources/App/HongguoApp.swift
-@@ -1,26 +1,19 @@
+@@ -1,38 +1,37 @@
  import SwiftUI
 -import UserNotifications
  
@@ -105,6 +111,104 @@ index 4ef6d80..b6b5353 100644
      @State private var welcomeVisible = false
      @State private var pendingTheme = AppTheme.immersive
      @ObservedObject private var reservations = LocalReservations.shared
+ 
+     var body: some View {
++        // 播放页 cover 与错误 alert 挂在 RootTabView 上，与欢迎 sheet 分开
++        // 呈现层级：插件宿主内同一视图叠多个 presentation 时，欢迎 sheet
++        // 若在窗口就绪前触发被丢弃，状态残留会连带吞掉 cover/alert。
+         RootTabView(selection: model.tabSelection)
+-        .fullScreenCover(item: $model.playback) { request in PlayerScreen(request: request, model: model).id(request.id).environmentObject(library) }
+         .overlay { openingOverlay }
+-        .alert("暂时无法播放", isPresented: openErrorVisible) { Button("好") { model.openError = nil } } message: { Text(model.openError ?? "") }
+         .sheet(isPresented: $welcomeVisible, onDismiss: { hasChosenTheme = true }) { themeWelcome }
+         .onChange(of: model.windowStyle) { _ in model.applyWindowStyle() }
+-        .onAppear { model.startAppearanceTracking(); if !hasChosenTheme { pendingTheme = model.theme; welcomeVisible = true } }
++        .onAppear { model.startAppearanceTracking() }
++        .task {
++            // 等宿主窗口就绪再弹欢迎 sheet，避免首帧呈现被丢弃。
++            try? await Task.sleep(nanoseconds: 800_000_000)
++            if !hasChosenTheme && model.playback == nil { pendingTheme = model.theme; welcomeVisible = true }
++        }
+         .onChange(of: systemScheme) { _ in model.refreshSystemAppearance() }
+         .onChange(of: scenePhase) { phase in
+             AccountService.shared.setAppActive(phase == .active)
+@@ -58,7 +57,6 @@ struct RootView: View {
+     @ViewBuilder private var openingOverlay: some View {
+         if model.openingDramaID != nil { ZStack { Color.black.opacity(0.12).ignoresSafeArea(); ProgressView("正在获取选集…").padding(23).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19)) } }
+     }
+-    private var openErrorVisible: Binding<Bool> { Binding(get: { model.openError != nil }, set: { if !$0 { model.openError = nil } }) }
+     private var updatePromptDeferred: Bool { welcomeVisible || model.playback != nil || reservations.showReservations }
+ 
+     private var themeWelcome: some View {
+@@ -70,39 +68,43 @@ struct RootView: View {
+ 
+ private struct RootTabView: View {
+     @EnvironmentObject private var model: AppModel
++    @EnvironmentObject private var library: LibraryStore
+     @ObservedObject var selection: TabSelection
++    /// 已访问过的 tab 保持存活（状态不丢），未访问的不提前创建。
++    @State private var visited: Set<Int> = [0]
+ 
+     var body: some View {
+-        TabView(selection: Binding(get: { selection.index }, set: { index in
+-            if index == 2 { selection.libraryVisit += 1 }
+-            selection.index = index
+-        })) {
+-            stack { HomeView() }.tabItem {
+-                Image(uiImage: AppTabIcons.image(for: .home, selected: selection.index == 0, theme: model.theme))
+-                Text("首页")
+-            }.tag(0)
+-            stack { DiscoverView() }.tabItem {
+-                Image(uiImage: AppTabIcons.image(for: .explore, selected: selection.index == 1, theme: model.theme))
+-                Text("发现")
+-            }.tag(1)
+-            stack { LibraryView(visit: selection.libraryVisit) }.tabItem {
+-                Image(uiImage: AppTabIcons.image(for: .videoLibrary, selected: selection.index == 2, theme: model.theme))
+-                Text("片单")
+-            }.tag(2)
+-            stack { MyView() }.tabItem {
+-                Image(uiImage: AppTabIcons.image(for: .person, selected: selection.index == 3, theme: model.theme))
+-                Text("我的")
+-            }.tag(3)
++        // 不用 TabView：.toolbar(.hidden, for: .tabBar) 挂在 TabView 上
++        // 不向下传播，沉浸首页又显式 .automatic，底栏在宿主内照样显示
++        // 并与 Gnoix 底栏重叠（1.0.0 手机实测）。改手动切换：四页
++        // 叠放、只显示选中页，内容自然下移贴紧宿主导航栏上方，
++        // 切换只靠小房子胶囊（HouseNav.swift）。
++        ZStack {
++            page(0) { HomeView() }
++            page(1) { DiscoverView() }
++            page(2) { LibraryView(visit: selection.libraryVisit) }
++            page(3) { MyView() }
++        }
++        .onChange(of: selection.index) { index in
++            visited.insert(index)
++            if index != 0 { model.recommendationPreloads.clear() }
+         }
+-        .onChange(of: selection.index) { if $0 != 0 { model.recommendationPreloads.clear() } }
+         .tint(model.appearance.accent)
+-        .toolbarBackground(model.appearance.background, for: .tabBar)
+-        .toolbarBackground(.visible, for: .tabBar)
+         .environment(\.colorScheme, model.isDark ? .dark : .light)
++        .fullScreenCover(item: $model.playback) { request in PlayerScreen(request: request, model: model).id(request.id).environmentObject(library) }
++        .alert("暂时无法播放", isPresented: openErrorVisible) { Button("好") { model.openError = nil } } message: { Text(model.openError ?? "") }
+     }
+ 
+-    private func stack<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+-        NavigationStack { content().navigationDestination(for: Drama.self) { DetailView(drama: $0) } }
++    private var openErrorVisible: Binding<Bool> { Binding(get: { model.openError != nil }, set: { if !$0 { model.openError = nil } }) }
++
++    @ViewBuilder private func page<Content: View>(_ index: Int, @ViewBuilder content: () -> Content) -> some View {
++        if visited.contains(index) || selection.index == index {
++            NavigationStack { content().navigationDestination(for: Drama.self) { DetailView(drama: $0) } }
++                .opacity(selection.index == index ? 1 : 0)
++                .allowsHitTesting(selection.index == index)
++                .accessibilityHidden(selection.index != index)
++                .zIndex(selection.index == index ? 1 : 0)
++        }
+     }
+ }
+ 
 diff --git a/Sources/App/HongguoPluginBridge.swift b/Sources/App/HongguoPluginBridge.swift
 new file mode 100644
 index 0000000..44a4bce
@@ -168,10 +272,10 @@ index 346d54d..6d74df2 100644
      }
  
 diff --git a/Sources/Core/FollowingStore.swift b/Sources/Core/FollowingStore.swift
-index f2db8c2..02dee0a 100644
+index 8708c25..1dd2c2f 100644
 --- a/Sources/Core/FollowingStore.swift
 +++ b/Sources/Core/FollowingStore.swift
-@@ -109,7 +109,7 @@ final class FollowingStore: ObservableObject {
+@@ -117,7 +117,7 @@ final class FollowingStore: ObservableObject {
      }
  
      init(directory: URL? = nil, owner: String? = nil) {
@@ -250,7 +354,7 @@ index 0000000..47e3353
 +
 +private final class HongguoBundleMarker {}
 diff --git a/Sources/Core/LibraryStore.swift b/Sources/Core/LibraryStore.swift
-index 1c33be0..bfa057e 100644
+index f26e7e4..cea6657 100644
 --- a/Sources/Core/LibraryStore.swift
 +++ b/Sources/Core/LibraryStore.swift
 @@ -37,7 +37,7 @@ final class LibraryStore: ObservableObject {
@@ -326,7 +430,7 @@ index 84380a9..f252c4a 100644
          self.limit = limit
      }
 diff --git a/Sources/Networking/PlaybackIdentityStore.swift b/Sources/Networking/PlaybackIdentityStore.swift
-index 14929bd..2230bf4 100644
+index 14929bd..05dbb1c 100644
 --- a/Sources/Networking/PlaybackIdentityStore.swift
 +++ b/Sources/Networking/PlaybackIdentityStore.swift
 @@ -4,13 +4,13 @@ import Foundation
@@ -345,6 +449,16 @@ index 14929bd..2230bf4 100644
              .appendingPathComponent("Hongguo/AnonymousPlayback", isDirectory: true)
              .appendingPathComponent("recommendation-identity-v1.json")
      }
+@@ -78,4 +78,9 @@ struct PlaybackIdentityStore {
+               record.cdid == identity.cdid else { return }
+         try? FileManager.default.removeItem(at: file)
+     }
++
++    /// 手动重置/自动换线时无条件清掉缓存身份文件。
++    func removeAll() {
++        try? FileManager.default.removeItem(at: file)
++    }
+ }
 diff --git a/Sources/Networking/ProtocolSigner.swift b/Sources/Networking/ProtocolSigner.swift
 index a11f6f5..8fa4e31 100644
 --- a/Sources/Networking/ProtocolSigner.swift
@@ -385,10 +499,10 @@ index 36a89d8..eab1266 100644
                let runtime = JSContext() else { throw HGError.message("本机播放协议资源缺失") }
          let random: @convention(block) (Int) -> String = { count in
 diff --git a/Sources/UI/AppModel.swift b/Sources/UI/AppModel.swift
-index 2f0a17b..0842a6e 100644
+index 9d49546..44d00b2 100644
 --- a/Sources/UI/AppModel.swift
 +++ b/Sources/UI/AppModel.swift
-@@ -80,42 +80,42 @@ final class TabSelection: ObservableObject {
+@@ -80,43 +80,43 @@ final class TabSelection: ObservableObject {
  
  @MainActor
  final class AppModel: ObservableObject {
@@ -422,9 +536,11 @@ index 2f0a17b..0842a6e 100644
 +        didSet { HongguoPaths.defaults.set(speedPopupStyle.rawValue, forKey: "speedPopupStyle") }
      }
 -    @Published var speed: Float { didSet { UserDefaults.standard.set(speed, forKey: "speed") } }
--    @Published var playerAspectMode: PlayerAspectMode { didSet { playerAspectMode.store(in: .standard) } }
+-    @Published var playerAspectModes: PlayerAspectModes { didSet { playerAspectModes.store(in: .standard) } }
+-    @Published var feedAspectMode: FeedPicture { didSet { feedAspectMode.store(in: .standard) } }
 +    @Published var speed: Float { didSet { HongguoPaths.defaults.set(speed, forKey: "speed") } }
-+    @Published var playerAspectMode: PlayerAspectMode { didSet { playerAspectMode.store(in: HongguoPaths.defaults) } }
++    @Published var playerAspectModes: PlayerAspectModes { didSet { playerAspectModes.store(in: HongguoPaths.defaults) } }
++    @Published var feedAspectMode: FeedPicture { didSet { feedAspectMode.store(in: HongguoPaths.defaults) } }
      @Published var playbackQuality: String {
          didSet {
              recommendationPreloads.clear()
@@ -446,7 +562,7 @@ index 2f0a17b..0842a6e 100644
      }
      let tabSelection = TabSelection()
      @Published var systemDark = UITraitCollection.current.userInterfaceStyle == .dark
-@@ -163,7 +163,7 @@ final class AppModel: ObservableObject {
+@@ -164,7 +164,7 @@ final class AppModel: ObservableObject {
      }
  
      init() {
@@ -456,10 +572,63 @@ index 2f0a17b..0842a6e 100644
          // The old switch 深色模式时自动切换 meant following the system.
          appearanceMode = defaults.string(forKey: "appearanceMode").flatMap(AppearanceMode.init) ?? (defaults.bool(forKey: "followSystemDark") ? .system : nil)
 diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
-index db627c0..7cb9e54 100644
+index 4dbba03..2d5027f 100644
 --- a/Sources/UI/DiscoveryViews.swift
 +++ b/Sources/UI/DiscoveryViews.swift
-@@ -205,8 +205,8 @@ struct HomeView: View {
+@@ -59,7 +59,7 @@ private struct HomeExposureEffect: ViewModifier {
+     @State private var scores = [String: Double]()
+     @EnvironmentObject private var model: AppModel
+     @Environment(\.scenePhase) private var scenePhase
+-    @AppStorage("hasChosenTheme") private var hasChosenTheme = false
++    @AppStorage("hasChosenTheme", store: HongguoPaths.defaults) private var hasChosenTheme = false
+     @ObservedObject private var account = AccountService.shared
+ 
+     private struct Target: Equatable {
+@@ -69,7 +69,7 @@ private struct HomeExposureEffect: ViewModifier {
+     }
+ 
+     private var target: Target? {
+-        guard let pager, !ids.isEmpty, scenePhase == .active, hasChosenTheme,
++        guard let pager, !ids.isEmpty, UIApplication.shared.applicationState == .active, hasChosenTheme,
+               model.tabSelection.index == 0, model.playback == nil,
+               model.openingDramaID == nil, model.openError == nil,
+               account.guessOwner == pager.owner, account.guessHistoryKey == pager.historyKey else { return nil }
+@@ -101,7 +101,6 @@ private struct RecommendationPreloadEffect: ViewModifier {
+     @EnvironmentObject private var model: AppModel
+     @EnvironmentObject private var library: LibraryStore
+     @ObservedObject private var account = AccountService.shared
+-    @Environment(\.scenePhase) private var scenePhase
+ 
+     private struct Target: Equatable {
+         let card: Drama
+@@ -111,7 +110,7 @@ private struct RecommendationPreloadEffect: ViewModifier {
+     }
+ 
+     private var target: Target? {
+-        guard let candidate, model.preloadRecommend, scenePhase == .active, model.tabSelection.index == 0,
++        guard let candidate, model.preloadRecommend, UIApplication.shared.applicationState == .active, model.tabSelection.index == 0,
+               model.playback == nil, model.openingDramaID == nil else { return nil }
+         return Target(card: candidate, owner: account.historyOwner, quality: model.playbackQuality,
+                       resume: model.watchedEntry(for: candidate))
+@@ -122,7 +121,7 @@ private struct RecommendationPreloadEffect: ViewModifier {
+         return content.task(id: target) {
+             guard let target else { return }
+             // Avoid starting a lookup for every card passed during a fling.
+-            try? await Task.sleep(for: .milliseconds(160))
++            try? await Task.sleep(for: .milliseconds(0))
+             guard !Task.isCancelled, model.preloadRecommend, model.tabSelection.index == 0,
+                   account.historyOwner == target.owner, model.playbackQuality == target.quality,
+                   model.playback == nil else { return }
+@@ -182,7 +181,7 @@ struct HomeView: View {
+                 ImmersiveFeed(loader: loader, feed: $feed, pager: pagers[feed],
+                               load: { load(reset: $0) }, onViewed: { onGuessViewed($0) }).toolbar(.hidden, for: .navigationBar)
+             } else {
+-                classicHome.appBackground(model.appearance).tabRoot(model.appearance)
++                classicHome.appBackground(model.appearance).tabRoot(model.appearance).houseNavOverlay()
+                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { homeViewport = $0 }
+                     .onChange(of: lastVisible) { _ in prefetchClassic() }
+                     .onChange(of: loader.isLoading) { if !$0 { prefetchClassic() } }
+@@ -218,8 +217,8 @@ struct HomeView: View {
      private var classicHome: some View {
          CatalogColumns(spacing: 22) {
              HStack(spacing: 10) {
@@ -470,11 +639,319 @@ index db627c0..7cb9e54 100644
                  Spacer()
                  refreshButton
              }
+@@ -300,7 +299,7 @@ struct HomeView: View {
+                         Text("今日推荐").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                         SeriesScoreBadge(drama: drama)
+                     }
+-                    Text(drama.title).font(.title3.bold()).foregroundStyle(.white).lineLimit(2)
++                    HStack(alignment: .firstTextBaseline, spacing: 5) { Text(drama.title).font(.title3.bold()).foregroundStyle(.white).lineLimit(2); SeasonCountLabel(drama: drama, color: .white.opacity(0.75)) }
+                     HStack { Text(drama.episodeCount > 0 ? "全 \(drama.episodeCount) 集" : "精彩短剧").font(.caption).foregroundStyle(.white.opacity(0.8)); Spacer(); Button { model.play(drama) } label: { Label("立即播放", systemImage: "play.fill").font(.caption.bold()).padding(.horizontal, 13).padding(.vertical, 10).background(.white, in: Capsule()).foregroundStyle(Color(hex: 0xA9341F)) }.buttonStyle(.plain) }
+                 }.padding(18)
+             }.frame(height: 210).clipShape(RoundedRectangle(cornerRadius: 20))
+@@ -531,7 +530,7 @@ private struct ImmersiveFeed: View {
+                 }
+             }
+         }
+-        .toolbar(discussion == nil ? .automatic : .hidden, for: .tabBar)
++        // 只预下一条并缓冲 10 秒；第二条同时预加载会抢带宽，下一条反而攒不满。
+         .modifier(RecommendationPreloadEffect(candidate: nextRecommendation, recent: preview.recent))
+         .modifier(HomeExposureEffect(pager: pager, ids: settledCards))
+         .task(id: nearbyIDs) { await preview.frames.warm(nearbyIDs) }
+@@ -570,7 +569,16 @@ private struct ImmersiveFeed: View {
+         .onChange(of: feed) { _ in closeComments(); preview.resetFeed(); model.recommendationPreloads.clear() }
+         .onChange(of: account.historyOwner) { _ in closeComments(); preview.resetFeed(); syncPreview() }
+         .onChange(of: model.playbackQuality) { _ in preview.resetFeed(); syncPreview() }
+-        .onAppear { visible = true; model.feedOnScreen = true; syncPreview(); prefetch() }
++        .onAppear { visible = model.tabSelection.index == 0; model.feedOnScreen = visible; syncPreview(); prefetch() }
++        .onChange(of: model.tabSelection.index) { index in
++            // 手动 tab 切换不触发 onAppear/onDisappear，可见性跟随选择走：
++            // 切走停试播，切回首页恢复。
++            visible = index == 0
++            model.feedOnScreen = visible
++            syncPreview()
++            if visible { prefetch() }
++        }
++        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in syncPreview() }
+         .onDisappear {
+             discussion = nil; visible = false; model.feedOnScreen = false
+             model.refreshSystemAppearance(); syncPreview()
+@@ -673,7 +681,11 @@ private struct ImmersiveFeed: View {
+     }
+ 
+     private func isCurrentPage(_ drama: Drama) -> Bool {
+-        visible && scenePhase == .active && model.playback == nil
++        // 不再用 visible/scenePhase 门控：插件根视图嵌在宿主里，
++        // scenePhase 与 onAppear/onDisappear 时序与独立 App 不同，
++        // 1.0.0 实测试播不启动、点立即播放被静默吞掉。tab 选择与
++        // 播放状态才是可靠信号。
++        model.playback == nil
+             && model.theme == .immersive && model.tabSelection.index == 0
+             && loader.dramas.indices.contains(index) && loader.dramas[index].id == drama.id
+     }
+@@ -734,14 +746,16 @@ private struct ImmersiveFeed: View {
+     }
+ 
+     private func settlePreview() {
+-        guard !isPaging, !dragging, let current else { return }
++        // 下滑落到新卡立刻起播，不等滚动完全停稳，避免先卡海报。
++        guard let current else { return }
+         onViewed(current)
+         syncPreview()
+     }
+ 
+     private func syncPreview(phase: ScenePhase? = nil) {
+-        // The iOS 16 onChange closure can still capture the previous phase when cached cards load at launch.
+-        guard (phase ?? scenePhase) == .active, model.theme == .immersive else { preview.stop(); return }
++        // 插件形态下 scenePhase 不可靠（宿主场景），改看应用状态；
++        // 回到前台由 didBecomeActive 通知重新同步。
++        guard UIApplication.shared.applicationState == .active, model.theme == .immersive else { preview.stop(); return }
+         if model.playback != nil {
+             preview.suspendForFullPlayer()
+         } else if !visible || model.tabSelection.index != 0 {
+@@ -760,14 +774,13 @@ private struct ImmersiveFeed: View {
+     private var isLast: Bool { index >= loader.dramas.count - 1 }
+ 
+     private var nextRecommendation: Drama? {
+-        guard visible, !isPaging, !dragging, discussion == nil,
+-              preview.rendered, !preview.failed, loader.dramas.indices.contains(index + 1),
+-              loader.dramas[index].id == preview.dramaID else { return nil }
++        guard visible, discussion == nil, !preview.failed,
++              loader.dramas.indices.contains(index + 1) else { return nil }
+         return loader.dramas[index + 1]
+     }
+ 
+     private var nearbyIDs: [String] {
+-        guard visible, scenePhase == .active, model.playback == nil else { return [] }
++        guard visible, UIApplication.shared.applicationState == .active, model.playback == nil else { return [] }
+         let center = index
+         return [center, center - 1, center + 1, center - 2, center + 2].compactMap {
+             loader.dramas.indices.contains($0) ? loader.dramas[$0].id : nil
+@@ -1025,7 +1038,8 @@ private struct ImmersivePage: View {
+     @EnvironmentObject private var library: LibraryStore
+     @ObservedObject private var account = AccountService.shared
+     @State private var summaryExpanded = false
+-    @State private var initialFavorite: Bool?
++    @State private var showSeasons = false
++    @ObservedObject private var seasonStore = SeasonCountStore.shared
+ 
+     private var picture: some View {
+         Color.black.overlay {
+@@ -1038,21 +1052,19 @@ private struct ImmersivePage: View {
+                     Image(decorative: still.image, scale: 1).resizable()
+                         .aspectRatio(size.width / size.height, contentMode: mode == .zoom ? .fill : .fit)
+                 } else {
+-                    AsyncImage(url: URL(string: drama.coverURL)) { phase in
+-                        if let image = phase.image {
+-                            image.resizable().aspectRatio(contentMode: model.feedAspectMode == .fit ? .fit : .fill)
+-                        }
+-                        else { LinearGradient(colors: [Color(hex: 0x3A2A26), Color(hex: 0x141416)], startPoint: .top, endPoint: .bottom) }
+-                    }
++                    // 不再盖海报：下滑落到新卡只显示暗底，首帧一到直接是视频画面，
++                    // 避免海报闪一下再切视频（用户 2026-12-25 要求彻底去除闪封面）。
++                    LinearGradient(colors: [Color(hex: 0x3A2A26), Color(hex: 0x141416)], startPoint: .top, endPoint: .bottom)
+                 }
+             }
+         }
+         .overlay {
+             if active, let player = preview.player {
+                 let mode = model.feedAspectMode.aspectMode(video: preview.videoSize, viewport: pictureSize, commentsOpen: commentsOpen)
++                // 不用 rendered 控制透明度：图层未出帧时本身是黑的，首帧就绪即直接显示，
++                // 省掉回调+界面刷新这一拍，画面不再晚海报/暗底一帧出现。
+                 PlayerLayerView(player: player, aspectMode: mode) { preview.markRendered(for: player) }
+                     .id(ObjectIdentifier(player))
+-                    .opacity(preview.rendered ? 1 : 0)
+             }
+         }
+         .overlay {
+@@ -1097,6 +1109,10 @@ private struct ImmersivePage: View {
+             }
+             if !commentsOpen { chrome }
+         }.animation(.easeOut(duration: 0.2), value: preview.holding)
++        .sheet(isPresented: $showSeasons) {
++            SeasonPickerSheet(drama: drama) { playFull() }
++                .environmentObject(model)
++        }
+     }
+ 
+     @ViewBuilder private var chrome: some View {
+@@ -1113,8 +1129,9 @@ private struct ImmersivePage: View {
+         }.allowsHitTesting(false)
+ 
+         // Left column: status/heat badge + title + collapsible summary + play button with preview progress.
+-        // Right column: 收藏、评论、选集 aligned with the play button.
+-        HStack(alignment: .bottom, spacing: 14) {
++        // Right: 小房子导航胶囊与播放框同排等高、间隔 6pt（约 1mm），
++        // 替代原右侧收藏 / 评论 / 选集一列（用户 v2 设计）。
++        HStack(alignment: .bottom, spacing: 6) {
+             VStack(alignment: .leading, spacing: 7) {
+                 HStack(spacing: 6) {
+                     statusPill(watched: watched, continues: episodeNumber != nil)
+@@ -1128,6 +1145,7 @@ private struct ImmersivePage: View {
+                             .lineLimit(2)
+                             .multilineTextAlignment(.leading)
+                             .shadow(color: .black.opacity(0.55), radius: 4, y: 1)
++                        SeasonCountLabel(drama: drama, color: .white.opacity(0.8))
+                         Image(systemName: "chevron.right")
+                             .font(.system(size: 11, weight: .bold))
+                             .foregroundStyle(.white.opacity(0.95))
+@@ -1159,37 +1177,7 @@ private struct ImmersivePage: View {
+             }
+             .frame(maxWidth: .infinity, alignment: .leading)
+ 
+-            VStack(spacing: roomy ? 14 : 8) {
+-                let favorite = model.isFavorite(drama)
+-                let favBusy = model.isFavoriteBusy(drama)
+-                let initial = initialFavorite ?? favorite
+-                let favoriteDelta: Int64 = (favorite && !initial) ? 1 : ((!favorite && initial) ? -1 : 0)
+-                let baseFavorites = active ? (preview.detail?.favorites ?? 0) : 0
+-                let displayFavorites = baseFavorites > 0 ? max(0, baseFavorites + favoriteDelta) : 0
+-                let favoriteText = SeriesMetricFormat.railCount(displayFavorites, fallback: favorite ? "已收藏" : "收藏")
+-                let commentCount = previewEpisode?.commentCount ?? drama.commentCount
+-                let commentText = SeriesMetricFormat.railCount(commentCount, fallback: "评论")
+-                Button { model.toggleFavorite(drama) } label: {
+-                    rail(favorite ? "star.fill" : "star", favoriteText,
+-                         tint: favorite ? Color(hex: 0xFFC56B) : .white)
+-                        .opacity(favBusy ? 0.65 : 1)
+-                }
+-                .disabled(favBusy)
+-                .accessibilityLabel(favorite ? "取消收藏" : "收藏")
+-                .accessibilityIdentifier("immersive_favorite_\(index)")
+-
+-                Button(action: openComments) { rail("bubble.left", commentText) }
+-                    .accessibilityLabel("评论")
+-                    .accessibilityIdentifier("immersive_comments_\(index)")
+-
+-                detailLink {
+-                    rail("square.grid.2x2", "选集")
+-                }
+-                .accessibilityIdentifier("immersive_episodes_\(index)")
+-            }
+-            .buttonStyle(.plain)
+-            .onAppear { initialFavorite = model.isFavorite(drama) }
+-            .onChange(of: drama.id) { _ in initialFavorite = model.isFavorite(drama) }
++            HouseNavCapsule(height: roomy ? 46 : 42)
+         }
+         .frame(maxWidth: wide ? 560 : .infinity)
+         .padding(.leading, 16 + insets.leading)
+@@ -1210,10 +1198,6 @@ private struct ImmersivePage: View {
+     private var detail: DramaDetail? { active ? preview.detail : nil }
+     private var previewEpisode: Episode? { detail?.episodes.first { $0.id == preview.episodeID } }
+     private var totalEpisodes: Int { detail?.episodes.count ?? drama.episodeCount }
+-    private var heatLabel: String {
+-        guard active, let detail = preview.detail else { return "" }
+-        return SeriesMetricFormat.heatDisplay(hotScore: detail.hotScore, heatText: detail.heatText)
+-    }
+     private var watchedEntry: LibraryEntry? { model.watchedEntry(for: drama) }
+ 
+     private func continueEpisodeNumber(for saved: LibraryEntry?) -> Int? {
+@@ -1241,20 +1225,31 @@ private struct ImmersivePage: View {
+                 .font(.system(size: 11, weight: .semibold))
+                 .foregroundStyle(.white.opacity(0.92))
+                 .lineLimit(1)
+-            if !heatLabel.isEmpty {
++            if active, let seasonTotal = seasonStore.feedTotal(for: drama) {
+                 Text("|")
+                     .font(.system(size: 10))
+                     .foregroundStyle(.white.opacity(0.4))
+-                Text("\(heatLabel)热播")
+-                    .font(.system(size: 11, weight: .semibold))
+-                    .foregroundStyle(Color(hex: 0xFFD0B8))
+-                    .lineLimit(1)
++                Button { showSeasons = true } label: {
++                    HStack(spacing: 2) {
++                        Text("共\(seasonTotal)季")
++                            .font(.system(size: 11, weight: .semibold))
++                            .foregroundStyle(Color(hex: 0xFFD0B8))
++                            .lineLimit(1)
++                        Image(systemName: "chevron.up.chevron.down")
++                            .font(.system(size: 8, weight: .semibold))
++                            .foregroundStyle(Color(hex: 0xFFD0B8).opacity(0.8))
++                    }
++                    .contentShape(Rectangle())
++                }
++                .buttonStyle(.plain)
++                .accessibilityLabel("共\(seasonTotal)季，点按选季")
+             }
+         }
+         .padding(.horizontal, 8)
+         .padding(.vertical, 4)
+         .background(.black.opacity(0.46), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(.white.opacity(0.14), lineWidth: 0.75))
++        .task(id: active ? drama.id : "") { if active { seasonStore.loadForFeed(drama) } }
+     }
+ 
+     private func playButton(episodeNumber: Int?) -> some View {
+@@ -1327,32 +1322,27 @@ private struct ImmersivePage: View {
+     }
+ 
+     private func playFull() {
+-        guard isCurrent() else { return }
++        // 点按本身就是可见性证明，不再用 isCurrent() 门控吞掉点击
++        // （1.0.0 实测点立即播放毫无反应）。加载失败会走错误 alert。
+         if let detail { playFull(detail) }
+         else { model.loadPlaybackDetail(drama, onLoad: playFull) }
+     }
+ 
+     private func playFull(_ detail: DramaDetail) {
+-        guard isCurrent(), detail.drama.id == drama.id else { return }
+-        model.play(detail, resume: preview.resumeEntry(in: detail, saved: watchedEntry),
+-                   recordsLocalHistory: true, feedPreview: preview)
+-    }
+-
+-    private func rail(_ symbol: String, _ label: String, tint: Color = .white) -> some View {
+-        VStack(spacing: 3) {
+-            Image(systemName: symbol)
+-                .font(.system(size: 26))
+-                .foregroundStyle(tint)
+-                .frame(height: 30)
+-                .shadow(color: .black.opacity(0.55), radius: 5, y: 2)
+-            Text(label)
+-                .font(.system(size: 12, weight: .semibold))
+-                .foregroundStyle(.white.opacity(0.95))
+-                .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
+-        }
+-        .frame(minWidth: 48, minHeight: 48)
+-        .contentShape(Rectangle())
++        guard detail.drama.id == drama.id else { return }
++        let resume = preview.resumeEntry(in: detail, saved: watchedEntry)
++        if model.playback != nil {
++            // 上一次 cover 若没真正呈现，playback 会残留并挡住后续点击；
++            // 先清掉，下一拍再设新请求让 cover 重新呈现。
++            model.playback = nil
++            DispatchQueue.main.async { [model, preview] in
++                model.play(detail, resume: resume, recordsLocalHistory: true, feedPreview: preview)
++            }
++        } else {
++            model.play(detail, resume: resume, recordsLocalHistory: true, feedPreview: preview)
++        }
+     }
++
+ }
+ 
+ struct DiscoverView: View {
+@@ -1456,7 +1446,7 @@ struct DiscoverView: View {
+         .disabled(swipePage != nil)
+         .simultaneousGesture(channelSwipe)
+         .navigationTitle("发现")
+-        .appBackground(model.appearance).tabRoot(model.appearance)
++        .appBackground(model.appearance).tabRoot(model.appearance).houseNavOverlay()
+         .refreshable { load(reset: true) }
+         .task(id: genre) {
+             selection = [:]
+@@ -1822,7 +1812,7 @@ struct DramaListRow: View {
+             HStack(alignment: .top, spacing: 14) {
+                 PosterView(drama: drama).frame(width: 88)
+                 VStack(alignment: .leading, spacing: 9) {
+-                    Text(drama.title).font(.headline).foregroundStyle(model.appearance.ink).lineLimit(2)
++                    HStack(alignment: .firstTextBaseline, spacing: 5) { Text(drama.title).font(.headline).foregroundStyle(model.appearance.ink).lineLimit(2); SeasonCountLabel(drama: drama) }
+                     if drama.episodeCount > 0 { Text("全 \(drama.episodeCount) 集").font(.caption).foregroundStyle(model.appearance.accent) }
+                     Text(drama.summary.isEmpty ? "点开查看剧集，开启一段新故事。" : drama.summary).font(.caption).foregroundStyle(model.appearance.muted).lineLimit(3)
+                     Label("查看选集", systemImage: "play.circle").font(.caption.weight(.semibold)).foregroundStyle(model.appearance.accent)
 diff --git a/Sources/UI/FeedPreview.swift b/Sources/UI/FeedPreview.swift
-index af0bce7..a7cb219 100644
+index d96e27e..8526b0b 100644
 --- a/Sources/UI/FeedPreview.swift
 +++ b/Sources/UI/FeedPreview.swift
-@@ -103,7 +103,7 @@ final class FeedPreview: ObservableObject {
+@@ -107,7 +107,7 @@ final class FeedPreview: ObservableObject {
          if handoff?.detail.drama.id != drama.id { discardHandoff() }
          let resume = resume.flatMap { $0.id == drama.id ? $0 : nil }
          handoff?.resumeOnReturn = resume
@@ -483,39 +960,311 @@ index af0bce7..a7cb219 100644
          let owner = AccountService.shared.historyOwner
          if let handoff, let returned = handoff.returned {
              self.handoff = nil
+@@ -195,7 +195,7 @@ final class FeedPreview: ObservableObject {
+                     guard let self, self.ticket == ticket, !Task.isCancelled else { stream.close(); return }
+                     self.stream = stream
+                     item = AVPlayerItem(asset: stream.asset)
+-                    item.preferredForwardBufferDuration = 3
++                    item.preferredForwardBufferDuration = 10
+                 }
+                 guard let self, self.ticket == ticket else { return }
+                 await self.startPreview(item, episodeID: episodeID, saved: startPosition)
 diff --git a/Sources/UI/LibraryView.swift b/Sources/UI/LibraryView.swift
-index 9e11ce0..406503d 100644
+index 03ae139..ebc65c6 100644
 --- a/Sources/UI/LibraryView.swift
 +++ b/Sources/UI/LibraryView.swift
-@@ -7,8 +7,8 @@ struct LibraryView: View {
-     @EnvironmentObject private var library: LibraryStore
+@@ -8,8 +8,8 @@ struct LibraryView: View {
      @Environment(\.scenePhase) private var phase
      @ObservedObject private var account = AccountService.shared
+     @ObservedObject private var localReservations = LocalReservations.shared
 -    @AppStorage("libraryChannelOrder") private var savedOrder = ""
 -    @State private var section = LibraryChannel.order(UserDefaults.standard.string(forKey: "libraryChannelOrder") ?? "")[0]
 +    @AppStorage("libraryChannelOrder", store: HongguoPaths.defaults) private var savedOrder = ""
 +    @State private var section = LibraryChannel.order(HongguoPaths.defaults.string(forKey: "libraryChannelOrder") ?? "")[0]
      @State private var page: CGFloat?
      @State private var editing = false
-     @State private var ordering = false
+     @State private var folder: FavoriteFolderSelection?
+@@ -53,6 +53,7 @@ struct LibraryView: View {
+         .sheet(item: $episodes) { LibraryEpisodeSheet(drama: $0) }
+         .navigationDestination(forItem: $accountSection) { AccountView(initialSection: $0) }
+         .overlay(alignment: .bottom) { undoBar }
++        .houseNavOverlay()
+     }
+ 
+     private var header: some View {
 diff --git a/Sources/UI/MyView.swift b/Sources/UI/MyView.swift
-index 704ac4a..8ac6f5f 100644
+index 704ac4a..a59ac73 100644
 --- a/Sources/UI/MyView.swift
 +++ b/Sources/UI/MyView.swift
-@@ -510,7 +510,7 @@ struct AboutView: View {
-         Form {
-             Section {
-                 HStack(spacing: 16) {
+@@ -6,7 +6,6 @@ struct MyView: View {
+     @EnvironmentObject private var library: LibraryStore
+     @ObservedObject private var account = AccountService.shared
+     @ObservedObject private var localReservations = LocalReservations.shared
+-    @ObservedObject private var updates = UpdateService.shared
+ 
+     private var visibleHistory: [LibraryEntry] {
+         library.visibleHistory(owner: account.historyOwner, cloud: account.history)
+@@ -50,6 +49,7 @@ struct MyView: View {
+         .navigationTitle("我的")
+         .appBackground(model.appearance)
+         .tabRoot(model.appearance)
++        .houseNavOverlay()
+     }
+ 
+     private var accountCard: some View {
+@@ -267,72 +267,11 @@ struct MyView: View {
+                 }
+             }
+             .accessibilityIdentifier("my.settingsRow")
+-
+-            Divider().padding(.leading, 62)
+-
+-            NavigationLink {
+-                AboutView()
+-            } label: {
+-                menuRow(
+-                    title: "关于软件",
+-                    subtitle: aboutSubtitle,
+-                    symbol: "info.circle",
+-                    showDot: updates.hasPendingUpdate
+-                ) {
+-                    aboutTrailingBadge
+-                }
+-            }
+-            .accessibilityIdentifier("my.about")
+         }
+         .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+         .buttonStyle(.plain)
+     }
+ 
+-    private var aboutSubtitle: String {
+-        if updates.phase == .downloading {
+-            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
+-            return "正在下载更新包 \(pct)%"
+-        }
+-        if updates.phase == .ready, let manifest = updates.manifest {
+-            return "v\(manifest.version) 已校验就绪 · 点此导出"
+-        }
+-        if updates.hasPendingUpdate, let manifest = updates.manifest {
+-            return "发现新版本 v\(manifest.version) · 版本与许可"
+-        }
+-        return "有个果 v\(appShortVersion) · 检查更新"
+-    }
+-
+-    @ViewBuilder
+-    private var aboutTrailingBadge: some View {
+-        if updates.phase == .downloading {
+-            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
+-            Text("下载 \(pct)%")
+-                .font(.caption2.weight(.bold))
+-                .foregroundStyle(model.appearance.accent)
+-                .padding(.horizontal, 9)
+-                .padding(.vertical, 4)
+-                .background(model.appearance.soft, in: Capsule())
+-        } else if updates.phase == .ready {
+-            Text("待导出")
+-                .font(.caption2.weight(.bold))
+-                .foregroundStyle(.green)
+-                .padding(.horizontal, 9)
+-                .padding(.vertical, 4)
+-                .background(Color.green.opacity(0.14), in: Capsule())
+-        } else if updates.hasPendingUpdate, let manifest = updates.manifest {
+-            Text("新版 \(manifest.version)")
+-                .font(.caption2.weight(.bold))
+-                .foregroundStyle(model.appearance.accent)
+-                .padding(.horizontal, 9)
+-                .padding(.vertical, 4)
+-                .background(model.appearance.soft, in: Capsule())
+-        } else {
+-            Text("v\(appShortVersion)")
+-                .font(.caption)
+-                .foregroundStyle(model.appearance.muted)
+-        }
+-    }
+-
+     private func menuRow<Trailing: View>(
+         title: String,
+         subtitle: String,
+@@ -474,174 +413,3 @@ private struct ContinueWatchingSurface: View {
+         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+     }
+ }
+-
+-/// 关于软件：品牌版本卡 + 检查更新与全能签源 / 启动查新 / 更新线路 + 开源许可。
+-struct AboutView: View {
+-    @EnvironmentObject private var model: AppModel
+-    @ObservedObject private var updates = UpdateService.shared
+-
+-    private var updateSubtitle: String {
+-        switch updates.phase {
+-        case .checking:
+-            return "正在检查新版本…"
+-        case .downloading:
+-            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
+-            return "正在下载并校验更新包 \(pct)%"
+-        case .ready:
+-            if let manifest = updates.manifest {
+-                return "v\(manifest.version) 已校验就绪，点此导出到全能签"
+-            }
+-            return "安装包已校验就绪，点此导出"
+-        case .available:
+-            if let manifest = updates.manifest {
+-                return "发现新版 v\(manifest.version)，点此查看与下载"
+-            }
+-            return "发现新版本"
+-        case .current:
+-            return "当前已是最新版本"
+-        case .unsupported, .failed:
+-            return updates.message
+-        case .idle:
+-            return "检查新版本与全能签软件源"
+-        }
+-    }
+-
+-    var body: some View {
+-        Form {
+-            Section {
+-                HStack(spacing: 16) {
 -                    Image("BrandLogo")
-+                    Image("BrandLogo", bundle: HongguoPaths.resourceBundle)
-                         .resizable()
-                         .scaledToFit()
-                         .frame(width: 60, height: 60)
+-                        .resizable()
+-                        .scaledToFit()
+-                        .frame(width: 60, height: 60)
+-                        .background(Color(hex: 0xFFF9F6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+-                        .accessibilityHidden(true)
+-                    VStack(alignment: .leading, spacing: 5) {
+-                        Text("有个果")
+-                            .font(.title3.bold())
+-                        Text("iOS \(appVersionText)")
+-                            .font(.subheadline)
+-                            .foregroundStyle(.secondary)
+-                    }
+-                }
+-                .padding(.vertical, 6)
+-            }
+-
+-            Section {
+-                NavigationLink {
+-                    UpdateView()
+-                } label: {
+-                    HStack(spacing: 12) {
+-                        Image(systemName: "arrow.down.app.fill")
+-                            .font(.system(size: 15, weight: .semibold))
+-                            .foregroundStyle(.white)
+-                            .frame(width: 30, height: 30)
+-                            .background(model.appearance.accent.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+-                            .accessibilityHidden(true)
+-
+-                        VStack(alignment: .leading, spacing: 2) {
+-                            Text("检查更新与全能签源")
+-                                .font(.body.weight(.medium))
+-                            Text(updateSubtitle)
+-                                .font(.caption)
+-                                .foregroundStyle(.secondary)
+-                                .lineLimit(1)
+-                        }
+-
+-                        Spacer(minLength: 6)
+-
+-                        if updates.phase == .checking {
+-                            ProgressView().controlSize(.small)
+-                        } else if updates.phase == .downloading {
+-                            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
+-                            Text("\(pct)%")
+-                                .font(.caption2.weight(.bold))
+-                                .foregroundStyle(model.appearance.accent)
+-                                .padding(.horizontal, 8)
+-                                .padding(.vertical, 3)
+-                                .background(model.appearance.soft, in: Capsule())
+-                        } else if updates.phase == .ready {
+-                            Text("导出")
+-                                .font(.caption2.weight(.bold))
+-                                .foregroundStyle(.white)
+-                                .padding(.horizontal, 8)
+-                                .padding(.vertical, 3)
+-                                .background(Color.green, in: Capsule())
+-                        } else if updates.hasPendingUpdate {
+-                            Text("NEW")
+-                                .font(.caption2.weight(.bold))
+-                                .foregroundStyle(.white)
+-                                .padding(.horizontal, 8)
+-                                .padding(.vertical, 3)
+-                                .background(model.appearance.accent, in: Capsule())
+-                        }
+-                    }
+-                    .padding(.vertical, 2)
+-                }
+-                .accessibilityIdentifier("about.updates")
+-
+-                Toggle("启动时检查更新", isOn: $updates.checksOnLaunch)
+-                    .accessibilityIdentifier("about.launchCheck")
+-
+-                Toggle("参与 Beta 版本更新", isOn: $updates.includeBeta)
+-                    .disabled(updates.busy)
+-                    .accessibilityIdentifier("about.betaUpdates")
+-
+-                Picker("更新线路", selection: $updates.route) {
+-                    ForEach(UpdateRoute.allCases) { route in
+-                        Text(route.title).tag(route)
+-                    }
+-                }
+-                .disabled(updates.busy)
+-                .accessibilityIdentifier("about.route")
+-            } header: {
+-                Text("版本更新")
+-            } footer: {
+-                Text("开启后每次启动静默检查新版本；自动线路依次尝试官方 GitHub、gh-proxy、ghfast 和 gh.monlor。")
+-            }
+-
+-            Section {
+-                Link(destination: URL(string: "https://github.com/OOIUa/hongguo-ios")!) {
+-                    HStack {
+-                        Text("开源项目与发布页")
+-                            .foregroundStyle(model.appearance.ink)
+-                        Spacer()
+-                        Text("OOIUa/hongguo-ios")
+-                            .font(.caption)
+-                            .foregroundStyle(model.appearance.muted)
+-                    }
+-                }
+-                Link(destination: URL(string: "https://github.com/OOIUa/hongguo-android")!) {
+-                    HStack {
+-                        Text("Android 原项目")
+-                            .foregroundStyle(model.appearance.ink)
+-                        Spacer()
+-                        Text("OOIUa/hongguo-android")
+-                            .font(.caption)
+-                            .foregroundStyle(model.appearance.muted)
+-                    }
+-                }
+-                LabeledContent("开源许可", value: "GPL-3.0-only")
+-            } header: {
+-                Text("开源与许可")
+-            } footer: {
+-                Text("本项目基于有个果 Android 移植，分发版本须保留开源许可与对应源码。离线剧集独立于播放缓存，卸载会移除下载，未登录时的本地记录在卸载后移除。")
+-            }
+-        }
+-        .scrollContentBackground(.hidden)
+-        .appBackground(model.appearance)
+-        .tint(model.appearance.accent)
+-        .navigationTitle("关于软件")
+-        .navigationBarTitleDisplayMode(.inline)
+-        .secondaryPage()
+-    }
+-}
+-
+-private var appShortVersion: String {
+-    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+-}
+-
+-private var appVersionText: String {
+-    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+-    return "\(appShortVersion) (\(build))"
+-}
 diff --git a/Sources/UI/OfflineDownloads.swift b/Sources/UI/OfflineDownloads.swift
-index 75f5ad6..46314a6 100644
+index 407f1f7..0368921 100644
 --- a/Sources/UI/OfflineDownloads.swift
 +++ b/Sources/UI/OfflineDownloads.swift
-@@ -150,7 +150,7 @@ private struct EpisodeDownloadPicker: View {
+@@ -151,7 +151,7 @@ private struct EpisodeDownloadPicker: View {
      @ObservedObject private var store = DownloadLibrary.shared
      @Environment(\.dismiss) private var dismiss
      @State private var selection = Set<String>()
@@ -524,11 +1273,24 @@ index 75f5ad6..46314a6 100644
      private var available: [Episode] {
          let taken = Set(store.saved.map(\.id) + store.jobs.map(\.id))
          return detail.episodes.filter { !taken.contains(SavedEpisode.key(detail.drama.id, $0.id)) }
+diff --git a/Sources/UI/PlaybackSound.swift b/Sources/UI/PlaybackSound.swift
+index 09e826c..e2fd7b4 100644
+--- a/Sources/UI/PlaybackSound.swift
++++ b/Sources/UI/PlaybackSound.swift
+@@ -10,7 +10,7 @@ import UIKit
+ /// The feed and full player share one launch's sound choice. Only the startup preference persists.
+ @MainActor
+ final class PlaybackSound: ObservableObject {
+-    static let shared = PlaybackSound()
++    static let shared = PlaybackSound(defaults: HongguoPaths.defaults)
+     private let defaults: UserDefaults
+     private static let key = "defaultMuted"
+     private static let mixingKey = "playAlongsideApps"
 diff --git a/Sources/UI/RecentFeedFrames.swift b/Sources/UI/RecentFeedFrames.swift
-index 8d4f257..b55f70a 100644
+index 4faab78..22c4bcd 100644
 --- a/Sources/UI/RecentFeedFrames.swift
 +++ b/Sources/UI/RecentFeedFrames.swift
-@@ -69,7 +69,7 @@ final class RecentFeedFrames: ObservableObject {
+@@ -89,7 +89,7 @@ final class RecentFeedFrames: ObservableObject {
      private var output: AVPlayerItemVideoOutput?
      private var memoryWarning: AnyCancellable?
  
@@ -538,7 +1300,7 @@ index 8d4f257..b55f70a 100644
           fileLimit: Int = 32 * 1024 * 1024) {
          self.hotLimit = hotLimit
 diff --git a/Sources/UI/SleepTimer.swift b/Sources/UI/SleepTimer.swift
-index 67488b8..87a8892 100644
+index e064263..6403b22 100644
 --- a/Sources/UI/SleepTimer.swift
 +++ b/Sources/UI/SleepTimer.swift
 @@ -84,7 +84,7 @@ final class SleepTimerController: ObservableObject {
@@ -560,7 +1322,7 @@ index 67488b8..87a8892 100644
              finishCurrentEpisodeAfterCountdown = defaults.bool(forKey: Self.finishEpisodeKey)
          } else {
 diff --git a/Sources/Updates/UpdateService.swift b/Sources/Updates/UpdateService.swift
-index f884bb6..35599e4 100644
+index f884bb6..f4ea391 100644
 --- a/Sources/Updates/UpdateService.swift
 +++ b/Sources/Updates/UpdateService.swift
 @@ -7,14 +7,14 @@ final class UpdateService: ObservableObject {
@@ -581,7 +1343,13 @@ index f884bb6..35599e4 100644
              if !includeBeta && manifestIsBeta && phase != .downloading {
                  discardFile()
                  manifest = nil; manifestIsBeta = false; usedRoute = nil; phase = .idle; message = Self.idleMessage
-@@ -55,9 +55,9 @@ final class UpdateService: ObservableObject {
+@@ -50,14 +50,14 @@ final class UpdateService: ObservableObject {
+         return !busy && verifiedFile == nil && UpdateRules.isNewer(version: manifest.version, build: manifest.build, currentVersion: currentVersion, currentBuild: currentBuild)
+             && UpdateRules.supports(manifest.minimumOSVersion, systemVersion: systemVersion)
+     }
+-    init(bundle: Bundle = .main) {
++    init(bundle: Bundle = HongguoPaths.resourceBundle) {
+         currentVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
          currentBuild = Int(bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") ?? 0
          let version = ProcessInfo.processInfo.operatingSystemVersion
          systemVersion = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
@@ -594,7 +1362,29 @@ index f884bb6..35599e4 100644
          directory = Self.cacheDirectory
          // The updater owns this folder; partial or previous-launch downloads are never offered as verified.
          if let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
-@@ -182,10 +182,10 @@ final class UpdateService: ObservableObject {
+@@ -65,6 +65,12 @@ final class UpdateService: ObservableObject {
+         }
+     }
+     func check() {
++        // 插件版不走上游全能签/IPA 更新通道：更新由 Gnoix 按
++        // manifest 的 raw update.json 检查，绝不能更新成上游原版。
++        phase = .current
++        message = "插件版通过 Gnoix 检查更新。"
++        return
++        // swiftlint:disable:next unreachable_code
+         guard !busy else { return }
+         discardFile()
+         manifest = nil; manifestIsBeta = false; usedRoute = nil; phase = .checking; message = "正在检查更新…"
+@@ -175,6 +181,8 @@ final class UpdateService: ObservableObject {
+     }
+     /// Quiet launch check: returns a newer, installable release the user has not ignored. Failures stay silent and leave the manual page idle.
+     func checkOnLaunch() async -> UpdateManifest? {
++        // 插件版启动不查上游更新（Gnoix 负责），避免与宿主提示重复。
++        return nil
+         guard checksOnLaunch, phase == .idle else { return nil }
+         check()
+         await operation?.value
+@@ -182,12 +190,14 @@ final class UpdateService: ObservableObject {
              if phase == .failed { phase = .idle; manifest = nil; usedRoute = nil; message = Self.idleMessage }
              return nil
          }
@@ -606,4 +1396,8 @@ index f884bb6..35599e4 100644
 +    func ignore(_ manifest: UpdateManifest) { HongguoPaths.defaults.set(Self.releaseKey(manifest), forKey: "updates.ignoredRelease") }
      private static func releaseKey(_ manifest: UpdateManifest) -> String { "\(manifest.version)+\(manifest.build)" }
      func download() {
++        // 插件版不下载 IPA 更新包。
++        return
          guard canDownload, let manifest else { return }
+         discardFile()
+         phase = .downloading; message = "正在下载并校验 IPA…"; progress = 0; receivedBytes = 0

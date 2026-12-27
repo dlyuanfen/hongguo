@@ -1,5 +1,5 @@
 diff --git a/Sources/Networking/DramaAPI.swift b/Sources/Networking/DramaAPI.swift
-index 11ead4d..c4f26e2 100644
+index a3ea05f..1ff3620 100644
 --- a/Sources/Networking/DramaAPI.swift
 +++ b/Sources/Networking/DramaAPI.swift
 @@ -20,7 +20,8 @@ actor DramaAPI {
@@ -12,34 +12,187 @@ index 11ead4d..c4f26e2 100644
      private var nextRequestAt = Date.distantPast
      private var detailCache: [String: DramaDetail] = [:]
      private var detailExpiry: [String: Date] = [:]
-@@ -720,6 +721,8 @@ actor DramaAPI {
+@@ -33,6 +34,10 @@ actor DramaAPI {
+     private var loadedPlaybackIdentity = false
+     private var successfulPlaybackIdentity: RegisteredIdentity?
+     private var playbackIdentityGeneration = UUID()
++    // 最近一轮取流的形态，供自动换线判断：是否用了缓存身份、是否全线空响应/传输失败。
++    private var lastAttemptUsedCachedIdentity = false
++    private var lastAttemptReceivedEmpty = false
++    private var lastAttemptTransportFailed = false
+     private var relatedCache: [String: [RelatedWork]] = [:]
+     private var releaseCache: [String: String] = [:]
+     private let suggestionWebID = UUID().uuidString.lowercased()
+@@ -442,8 +447,11 @@ actor DramaAPI {
+         let publicEpisode: (@Sendable () async throws -> VideoTrack)? = seriesID.map { seriesID in
+             { @Sendable [session] in try await PublicEpisodeSource.track(seriesID: seriesID, episodeID: episodeID, session: session) }
+         }
+-        return try await Self.withPlaybackBudget(Self.playbackBudget) {
++        // 自动换线时给换新身份重试留第二轮预算；单轮仍受 playbackBudget 约束。
++        let totalBudget = PlaybackLineSettings.autoSwitch ? Self.playbackBudget * 2 + 5 : Self.playbackBudget
++        return try await Self.withPlaybackBudget(totalBudget) {
+             try await self.playbackTrack(
++                routes: Self.allPlaybackRoutes(),
+                 identity: { try await self.freshPlaybackIdentity() },
+                 singleTab: { identity in try await self.readSingleTabV5(episodeID: episodeID, identity: identity) },
+                 singleV5: { identity in try await self.readSingleV5(episodeID: episodeID, identity: identity) },
+@@ -726,7 +734,11 @@ actor DramaAPI {
+     static let playbackHost = "api5-normal-sinfonlineb.fqnovel.com", playbackRetryHost = "api5-normal-hl.fqnovel.com"
+     private static let tabVideoPath = "/reading/bookapi/video_tab/multi_video_model/v1/", postVideoPath = "/novel/player/multi_video_model/v1/"
  
-     /// 手动重置播放身份：清缓存身份，下次播放重新注册。
-     func resetPlaybackIdentity() {
+-    /// Keep one identity throughout a lookup, including empty responses and compatibility reads.
++    /// 自动换线：缓存身份被风控时所有 reader 共用同一身份全线空响应，
++    /// 且旧逻辑只记 receivedEmpty 不淘汰身份，每次打开都继续用坏身份。
++    /// 这里在整轮空响应/传输失败后淘汰缓存身份、重新注册新身份重试一轮；
++    /// 只重试一次，明确拒绝（401/403/429/业务码）与模型不可用不重试，
++    /// 避免绕过限流或无意义重复注册。仍失败走原错误提示。
+     func playbackTrack(routes: [PlaybackRoute] = DramaAPI.playbackRoutes, budget requestedBudget: TimeInterval = DramaAPI.playbackBudget,
+                        now: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                        pause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(nanoseconds: 300_000_000) },
+@@ -741,6 +753,65 @@ actor DramaAPI {
+                        publicEpisode: (@Sendable () async throws -> VideoTrack)? = nil,
+                        read: @escaping @Sendable (PlaybackRoute, RegisteredIdentity) async throws -> PlaybackRead,
+                        use: @Sendable ([String: Any]) async throws -> VideoTrack) async throws -> VideoTrack {
++        do {
++            return try await playbackTrackAttempt(routes: routes, budget: requestedBudget, now: now, pause: pause,
++                identity: newIdentity, singleTab: singleTab, singleV5: singleV5, preload: preload, tabV5: tabV5,
++                mobile: mobile, legacyMulti: legacyMulti, single: single, publicEpisode: publicEpisode,
++                read: read, use: use)
++        } catch {
++            try Self.checkPlaybackStop(error)
++            guard PlaybackLineSettings.autoSwitch, lastAttemptUsedCachedIdentity,
++                  lastAttemptReceivedEmpty || lastAttemptTransportFailed else { throw error }
++            let firstTrace = lastPlaybackTrace
++            resetPlaybackIdentity()
++            do {
++                let track = try await playbackTrackAttempt(routes: routes, budget: requestedBudget, now: now, pause: pause,
++                    identity: newIdentity, singleTab: singleTab, singleV5: singleV5, preload: preload, tabV5: tabV5,
++                    mobile: mobile, legacyMulti: legacyMulti, single: single, publicEpisode: publicEpisode,
++                    read: read, use: use)
++                lastPlaybackTrace = "retry1[\(firstTrace)] \(lastPlaybackTrace)"
++                return track
++            } catch {
++                lastPlaybackTrace = "retry1[\(firstTrace)] \(lastPlaybackTrace)"
++                throw error
++            }
++        }
++    }
++
++    /// 手动重置播放身份：清缓存身份，下次播放重新注册。
++    func resetPlaybackIdentity() {
 +        deviceID = Self.freshCatalogueDeviceID()
 +        detailCache = [:]; detailExpiry = [:]; detailOrder = []
-         successfulPlaybackIdentity = nil
-         playbackIdentityGeneration = UUID()
-         playbackIdentityStore?.removeAll()
-@@ -731,7 +734,8 @@ actor DramaAPI {
-             loadedPlaybackIdentity = true
-             successfulPlaybackIdentity = playbackIdentityStore?.load()
-         }
--        return (successfulPlaybackIdentity != nil, lastPlaybackTrace)
++        successfulPlaybackIdentity = nil
++        playbackIdentityGeneration = UUID()
++        playbackIdentityStore?.removeAll()
++    }
++
++    /// 播放线路页状态：是否有缓存身份、最近一次取流诊断串。
++    func playbackLineStatus() -> (hasCachedIdentity: Bool, trace: String) {
++        if !loadedPlaybackIdentity {
++            loadedPlaybackIdentity = true
++            successfulPlaybackIdentity = playbackIdentityStore?.load()
++        }
 +        let combined = [lastCatalogueTrace, lastPlaybackTrace].filter { !$0.isEmpty }.joined(separator: "\n")
 +        return (successfulPlaybackIdentity != nil, combined)
-     }
- 
-     /// Keep one identity throughout a lookup, including empty responses and compatibility reads.
-@@ -1094,6 +1098,7 @@ actor DramaAPI {
-         case "api5-normal-sinfonlinea.fqnovel.com": return "a"
-         case "api5-normal-sinfonlinec.fqnovel.com": return "c"
-         case "api5-normal-lf.fqnovel.com": return "lf"
-+        case "api5-normal.fqnovel.com": return "n"
-         default: return host
++    }
++
++    /// Keep one identity throughout a lookup, including empty responses and compatibility reads.
++    private func playbackTrackAttempt(routes: [PlaybackRoute] = DramaAPI.playbackRoutes, budget requestedBudget: TimeInterval = DramaAPI.playbackBudget,
++                       now: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
++                       pause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(nanoseconds: 300_000_000) },
++                       identity newIdentity: @escaping @Sendable () async throws -> RegisteredIdentity,
++                       singleTab: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
++                       singleV5: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
++                       preload: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
++                       tabV5: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
++                       mobile: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
++                       legacyMulti: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
++                       single: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
++                       publicEpisode: (@Sendable () async throws -> VideoTrack)? = nil,
++                       read: @escaping @Sendable (PlaybackRoute, RegisteredIdentity) async throws -> PlaybackRead,
++                       use: @Sendable ([String: Any]) async throws -> VideoTrack) async throws -> VideoTrack {
+         let started = now()
+         try Task.checkCancellation()
+         guard requestedBudget > 0 else { throw HGError.message("播放取流超时，请稍后重试") }
+@@ -752,6 +823,9 @@ actor DramaAPI {
+             successfulPlaybackIdentity = playbackIdentityStore?.load()
          }
-     }
-@@ -1164,26 +1169,70 @@ actor DramaAPI {
+         let identityGeneration = playbackIdentityGeneration
++        lastAttemptUsedCachedIdentity = successfulPlaybackIdentity != nil
++        lastAttemptReceivedEmpty = false
++        lastAttemptTransportFailed = false
+         let identity: RegisteredIdentity
+         if let cached = successfulPlaybackIdentity { identity = cached }
+         else { identity = try await newIdentity() }
+@@ -761,6 +835,7 @@ actor DramaAPI {
+         func recordFailure(_ error: Error) {
+             if let transport = error as? URLError, [.networkConnectionLost, .cannotConnectToHost, .timedOut].contains(transport.code) {
+                 transientFailure = transport
++                lastAttemptTransportFailed = true
+             } else {
+                 hardFailure = error
+             }
+@@ -787,6 +862,7 @@ actor DramaAPI {
+                     switch try await optionalRead({ [identity] in try await reader(identity) }) {
+                     case .empty:
+                         receivedEmpty = true
++                        lastAttemptReceivedEmpty = true
+                         trace.append(label + "=0B")
+                         if attempt < attempts, now() - started < budget {
+                             try await optionalRead(pause)
+@@ -820,11 +896,11 @@ actor DramaAPI {
+         for route in routes {
+             guard now() - started < budget else { break }
+             try Task.checkCancellation()
+-            let label = (route.post ? "P:" : "G:") + (route.host == Self.playbackHost ? "b" : "hl")
++            let label = (route.post ? "P:" : "G:") + Self.routeLabel(route.host)
+             let model: [String: Any]
+             do {
+                 switch try await optionalRead({ [identity] in try await read(route, identity) }) {
+-                case .empty: receivedEmpty = true; trace.append(label + "=0B"); continue
++                case .empty: receivedEmpty = true; lastAttemptReceivedEmpty = true; trace.append(label + "=0B"); continue
+                 case .invalid: receivedInvalid = true; trace.append(label + "=invalid"); continue
+                 case .model(let value): model = value
+                 }
+@@ -1059,6 +1135,36 @@ actor DramaAPI {
+     struct PlaybackRoute: Sendable, Equatable { let post: Bool; let host: String }
+     static let playbackRoutes = [PlaybackRoute(post: false, host: playbackHost), PlaybackRoute(post: true, host: playbackHost),
+                                  PlaybackRoute(post: true, host: playbackRetryHost)]
++    /// 内置备用线路：均为上游代码里确证的官方接口域名——sinfonlinea 是
++    /// 多数 reader 与目录接口的域名，sinfonlinec 在 UpstreamVideoTab.js
++    /// 里就是播放取流域名，lf 是 GuessFeed/RelatedWorks 的接口域名。
++    /// 排在原有路由之后轮换，不改变已验证的优先顺序。
++    static let builtInBackupRoutes = [PlaybackRoute(post: true, host: "api5-normal-sinfonlinea.fqnovel.com"),
++                                      PlaybackRoute(post: true, host: "api5-normal-sinfonlinec.fqnovel.com"),
++                                      PlaybackRoute(post: true, host: "api5-normal-lf.fqnovel.com")]
++    static var builtInPlaybackHosts: [String] {
++        Array(Set((playbackRoutes + builtInBackupRoutes).map(\.host))).sorted()
++    }
++    /// 原有路由 + 内置备用 + 用户导入域名（仅取流，匿名身份，无账号凭证）。
++    static func allPlaybackRoutes() -> [PlaybackRoute] {
++        var routes = playbackRoutes + builtInBackupRoutes
++        for host in PlaybackLineSettings.importedHosts {
++            let route = PlaybackRoute(post: true, host: host)
++            if !routes.contains(route) { routes.append(route) }
++        }
++        return routes
++    }
++    static func routeLabel(_ host: String) -> String {
++        switch host {
++        case playbackHost: return "b"
++        case playbackRetryHost: return "hl"
++        case "api5-normal-sinfonlinea.fqnovel.com": return "a"
++        case "api5-normal-sinfonlinec.fqnovel.com": return "c"
++        case "api5-normal-lf.fqnovel.com": return "lf"
++        case "api5-normal.fqnovel.com": return "n"
++        default: return host
++        }
++    }
+ 
+     /// The identity goes into both the query and the signature, and the signature covers the exact final query.
+     private func signedPlaybackRequest(route: PlaybackRoute, episodeID: String, body: Data, identity: RegisteredIdentity) async throws -> SignedProtocolRequest {
+@@ -1126,26 +1232,70 @@ actor DramaAPI {
          return ComicRankBatch(dramas: dramas, hasMore: ProtocolJSON.bool(cell["has_more"]) && !raw.isEmpty)
      }
  
@@ -75,6 +228,8 @@ index 11ead4d..c4f26e2 100644
 -            if [1003,401].contains(code) { throw HGError.message("内容服务要求重新验证，请稍后重试") }
 -            if [110001,110002].contains(code) { throw HGError.message("内容服务暂时限制访问，请稍后重试") }
 -            throw HGError.message("内容服务暂不可用（\(code)）")
+-        }
+-        return response
 +        var trace: [String] = []
 +        var lastFailure: Error = HGError.message("服务返回空响应，请稍后重试")
 +        for round in 0..<2 {
@@ -119,32 +274,231 @@ index 11ead4d..c4f26e2 100644
 +                    lastFailure = error
 +                }
 +            }
-         }
--        return response
++        }
 +        lastCatalogueTrace = path + " " + trace.joined(separator: " ")
 +        throw lastFailure
      }
  
      private func request(url: URL, body: Data?, headers: [String: String]) async throws -> [String: Any] {
 diff --git a/Sources/UI/SettingsView.swift b/Sources/UI/SettingsView.swift
-index 47b5eb4..2c2ff85 100644
+index 173491d..9a81982 100644
 --- a/Sources/UI/SettingsView.swift
 +++ b/Sources/UI/SettingsView.swift
-@@ -1261,7 +1261,7 @@ struct PlaybackLineSettingsView: View {
-             } header: {
-                 Text("线路状态")
-             } footer: {
--                Text("全部线路加载失败时，自动换线会淘汰可能被风控的缓存设备身份、换新身份重试一轮。手动重置后，下次播放会重新注册身份。")
-+                Text("详情或播放全部线路空响应时，自动换线会轮换官方域名，并淘汰可能被风控的缓存身份、换新身份重试一轮。手动重置后，下次打开详情与播放会重新注册身份。")
-             }
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-3.0-only
+ import SwiftUI
++import UIKit
+ 
+ typealias ThemeSettingsView = AppearanceSettingsView
+ 
+@@ -97,6 +98,19 @@ struct SettingsView: View {
+                 }
+                 .accessibilityIdentifier("settings.playback")
+ 
++                NavigationLink {
++                    PlaybackLineSettingsView()
++                } label: {
++                    SettingsHubRow(
++                        title: "播放线路",
++                        subtitle: "自动换线、备用线路与播放诊断",
++                        status: PlaybackLineSettings.autoSwitch ? "自动" : "手动",
++                        symbol: "antenna.radiowaves.left.and.right",
++                        tint: .orange
++                    )
++                }
++                .accessibilityIdentifier("settings.playbackLine")
++
+                 NavigationLink {
+                     AccountSettingsView()
+                 } label: {
+@@ -490,7 +504,7 @@ struct PlaybackSettingsView: View {
  
              Section {
-@@ -1324,7 +1324,7 @@ struct PlaybackLineSettingsView: View {
-             Button("重置", role: .destructive) {
-                 Task {
-                     await DramaAPI.shared.resetPlaybackIdentity()
--                    feedback = "播放身份已重置，下次播放重新注册"
-+                    feedback = "身份已重置，下次打开详情与播放重新注册"
-                     await refresh()
+                 Picker("默认播放清晰度", selection: $model.playbackQuality) {
+-                    ForEach(PlaybackQuality.options, id: \.self) { quality in
++                    ForEach(PlaybackQuality.options, id: \.self) { (quality: String) in
+                         Text(PlaybackQuality.label(quality)).tag(quality)
+                     }
                  }
-             }
+@@ -1243,3 +1257,181 @@ private struct CacheCategoryRow: View {
+         .padding(.vertical, 2)
+     }
+ }
++
++/// 播放线路：自动换线、重置播放身份、备用线路导入、播放诊断。
++/// 内置已含官方备用域名轮换，导入为可选（有人分享线路时再用）。
++struct PlaybackLineSettingsView: View {
++    @EnvironmentObject private var model: AppModel
++    @State private var autoSwitch = PlaybackLineSettings.autoSwitch
++    @State private var hasCachedIdentity: Bool?
++    @State private var trace = ""
++    @State private var importedHosts = PlaybackLineSettings.importedHosts
++    @State private var confirmingReset = false
++    @State private var confirmingClear = false
++    @State private var feedback: String?
++
++    var body: some View {
++        Form {
++            Section {
++                HStack {
++                    Text("当前线路")
++                    Spacer()
++                    Text(currentLineText)
++                        .foregroundStyle(.secondary)
++                }
++                Toggle("自动换线", isOn: $autoSwitch)
++                    .accessibilityIdentifier("settings.playbackLine.autoSwitch")
++                    .onChange(of: autoSwitch) { PlaybackLineSettings.autoSwitch = $0 }
++                Button("重置播放身份", role: .destructive) { confirmingReset = true }
++                    .accessibilityIdentifier("settings.playbackLine.resetIdentity")
++            } header: {
++                Text("线路状态")
++            } footer: {
++                Text("详情或播放全部线路空响应时，自动换线会轮换官方域名，并淘汰可能被风控的缓存身份、换新身份重试一轮。手动重置后，下次打开详情与播放会重新注册身份。")
++            }
++
++            Section {
++                NavigationLink {
++                    PlaybackLineImportView(importedHosts: $importedHosts)
++                } label: {
++                    HStack {
++                        Text("备用线路导入")
++                        Spacer()
++                        Text("可选").foregroundStyle(.secondary)
++                    }
++                }
++                .accessibilityIdentifier("settings.playbackLine.import")
++                if importedHosts.isEmpty {
++                    Text("暂无导入线路，内置官方备用域名已在轮换")
++                        .foregroundStyle(.secondary)
++                } else {
++                    ForEach(importedHosts, id: \.self) { host in
++                        Text(host)
++                    }
++                    .onDelete { offsets in
++                        importedHosts.remove(atOffsets: offsets)
++                        PlaybackLineSettings.importedHosts = importedHosts
++                    }
++                    Button("清空导入线路", role: .destructive) { confirmingClear = true }
++                }
++            } header: {
++                Text("备用线路")
++            } footer: {
++                Text("导入的域名只用于播放取流（匿名身份，不带账号信息），失效时按顺序轮换。一般不用导入；有人分享可用线路时再粘贴进来。")
++            }
++
++            Section {
++                if trace.isEmpty {
++                    Text("暂无诊断记录").foregroundStyle(.secondary)
++                } else {
++                    Text(trace)
++                        .font(.footnote.monospaced())
++                        .textSelection(.enabled)
++                    Button("复制诊断信息") {
++                        UIPasteboard.general.string = trace
++                        feedback = "诊断信息已复制"
++                    }
++                }
++                Button("刷新") { Task { await refresh() } }
++            } header: {
++                Text("播放诊断")
++            } footer: {
++                Text("记录最近一次取流各线路的结果（如 0B 为空响应）。播放失败时把这段发给开发者可定位原因。")
++            }
++        }
++        .scrollContentBackground(.hidden)
++        .appBackground(model.appearance)
++        .tint(model.appearance.accent)
++        .navigationTitle("播放线路")
++        .navigationBarTitleDisplayMode(.inline)
++        .secondaryPage()
++        .task { await refresh() }
++        .confirmationDialog("重置播放身份？", isPresented: $confirmingReset, titleVisibility: .visible) {
++            Button("重置", role: .destructive) {
++                Task {
++                    await DramaAPI.shared.resetPlaybackIdentity()
++                    feedback = "身份已重置，下次打开详情与播放重新注册"
++                    await refresh()
++                }
++            }
++            Button("取消", role: .cancel) {}
++        } message: {
++            Text("只清匿名播放身份，不影响账号登录与观看记录。")
++        }
++        .confirmationDialog("清空导入线路？", isPresented: $confirmingClear, titleVisibility: .visible) {
++            Button("清空", role: .destructive) {
++                importedHosts = []
++                PlaybackLineSettings.importedHosts = []
++                feedback = "导入线路已清空"
++            }
++            Button("取消", role: .cancel) {}
++        }
++        .alert(feedback ?? "", isPresented: Binding(get: { feedback != nil }, set: { if !$0 { feedback = nil } })) {
++            Button("好") { feedback = nil }
++        }
++    }
++
++    private var currentLineText: String {
++        let identity = hasCachedIdentity.map { $0 ? "身份已缓存" : "暂无缓存身份" } ?? "读取中…"
++        return "\(identity) · 内置 \(DramaAPI.builtInPlaybackHosts.count) 条"
++            + (importedHosts.isEmpty ? "" : " + 导入 \(importedHosts.count) 条")
++    }
++
++    private func refresh() async {
++        let status = await DramaAPI.shared.playbackLineStatus()
++        hasCachedIdentity = status.hasCachedIdentity
++        trace = status.trace
++        importedHosts = PlaybackLineSettings.importedHosts
++    }
++}
++
++/// 备用线路导入：粘贴文本，每行一个域名。
++struct PlaybackLineImportView: View {
++    @EnvironmentObject private var model: AppModel
++    @Binding var importedHosts: [String]
++    @State private var text = ""
++    @State private var result: String?
++
++    var body: some View {
++        Form {
++            Section {
++                TextEditor(text: $text)
++                    .frame(minHeight: 140)
++                    .font(.body.monospaced())
++                    .autocorrectionDisabled()
++                    .textInputAutocapitalization(.never)
++                    .accessibilityIdentifier("settings.playbackLine.importText")
++            } header: {
++                Text("粘贴线路域名")
++            } footer: {
++                Text("每行一个域名，可带 https:// 前缀；只接受域名，不接受路径和端口。内置官方备用域名已在轮换，这里是可选补充。")
++            }
++            Section {
++                Button("导入") {
++                    let outcome = PlaybackLineSettings.importHosts(from: text, builtIn: DramaAPI.builtInPlaybackHosts)
++                    importedHosts = PlaybackLineSettings.importedHosts
++                    var message = "已导入 \(outcome.added.count) 条"
++                    if !outcome.rejected.isEmpty {
++                        message += "，\(outcome.rejected.count) 行格式不对已跳过：\(outcome.rejected.joined(separator: "、"))"
++                    }
++                    if outcome.added.isEmpty && outcome.rejected.isEmpty {
++                        message = "没有新的线路（可能已导入或与内置重复）"
++                    }
++                    result = message
++                    if !outcome.added.isEmpty { text = "" }
++                }
++                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
++                .accessibilityIdentifier("settings.playbackLine.importButton")
++                if let result {
++                    Text(result).foregroundStyle(.secondary)
++                }
++            }
++        }
++        .scrollContentBackground(.hidden)
++        .appBackground(model.appearance)
++        .tint(model.appearance.accent)
++        .navigationTitle("备用线路导入")
++        .navigationBarTitleDisplayMode(.inline)
++        .secondaryPage()
++    }
++}

@@ -1,16 +1,3 @@
-diff --git a/Sources/Account/LocalReservations.swift b/Sources/Account/LocalReservations.swift
-index 650e358..0ee693c 100644
---- a/Sources/Account/LocalReservations.swift
-+++ b/Sources/Account/LocalReservations.swift
-@@ -7,7 +7,7 @@ import UserNotifications
- final class LocalReservations: NSObject, ObservableObject {
-     static let shared = LocalReservations()
-     private static let reminderKey = "deviceReservations.reminders"
--    private let disk = ReservationDisk(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-+    private let disk = ReservationDisk(url: HongguoPaths.applicationSupport
-         .appendingPathComponent("Hongguo/device-reservations.json"))
-     @Published private(set) var entries: [DeviceReservation] = []
-     @Published private(set) var readFailed = false
 diff --git a/Sources/Core/OfflineArchive.swift b/Sources/Core/OfflineArchive.swift
 index 36589ae..c1cebc8 100644
 --- a/Sources/Core/OfflineArchive.swift
@@ -24,200 +11,74 @@ index 36589ae..c1cebc8 100644
          .appendingPathComponent("DownloadedEpisodes-v1", isDirectory: true))
  
      private func directory(_ entry: SavedEpisode) -> URL { root.appendingPathComponent(entry.id, isDirectory: true) }
-diff --git a/Sources/Networking/DramaAPI.swift b/Sources/Networking/DramaAPI.swift
-index 27b3d1c..11ead4d 100644
---- a/Sources/Networking/DramaAPI.swift
-+++ b/Sources/Networking/DramaAPI.swift
-@@ -33,6 +33,10 @@ actor DramaAPI {
-     private var loadedPlaybackIdentity = false
-     private var successfulPlaybackIdentity: RegisteredIdentity?
-     private var playbackIdentityGeneration = UUID()
-+    // 最近一轮取流的形态，供自动换线判断：是否用了缓存身份、是否全线空响应/传输失败。
-+    private var lastAttemptUsedCachedIdentity = false
-+    private var lastAttemptReceivedEmpty = false
-+    private var lastAttemptTransportFailed = false
-     private var relatedCache: [String: [RelatedWork]] = [:]
-     private var releaseCache: [String: String] = [:]
-     private let suggestionWebID = UUID().uuidString.lowercased()
-@@ -383,8 +387,11 @@ actor DramaAPI {
-         let publicEpisode: (@Sendable () async throws -> VideoTrack)? = seriesID.map { seriesID in
-             { @Sendable [session] in try await PublicEpisodeSource.track(seriesID: seriesID, episodeID: episodeID, session: session) }
+diff --git a/Sources/Media/MP4Processor.swift b/Sources/Media/MP4Processor.swift
+index b75ee33..eba6e9d 100644
+--- a/Sources/Media/MP4Processor.swift
++++ b/Sources/Media/MP4Processor.swift
+@@ -111,6 +111,23 @@ enum MP4Processor {
+             guard seconds.isFinite, seconds > 0 else { return 0 }
+             return videoSyncSamples.last { $0.seconds <= seconds }?.offset ?? 0
          }
--        return try await Self.withPlaybackBudget(Self.playbackBudget) {
-+        // 自动换线时给换新身份重试留第二轮预算；单轮仍受 playbackBudget 约束。
-+        let totalBudget = PlaybackLineSettings.autoSwitch ? Self.playbackBudget * 2 + 5 : Self.playbackBudget
-+        return try await Self.withPlaybackBudget(totalBudget) {
-             try await self.playbackTrack(
-+                routes: Self.allPlaybackRoutes(),
-                 identity: { try await self.freshPlaybackIdentity() },
-                 singleTab: { identity in try await self.readSingleTabV5(episodeID: episodeID, identity: identity) },
-                 singleV5: { identity in try await self.readSingleV5(episodeID: episodeID, identity: identity) },
-@@ -667,7 +674,11 @@ actor DramaAPI {
-     static let playbackHost = "api5-normal-sinfonlineb.fqnovel.com", playbackRetryHost = "api5-normal-hl.fqnovel.com"
-     private static let tabVideoPath = "/reading/bookapi/video_tab/multi_video_model/v1/", postVideoPath = "/novel/player/multi_video_model/v1/"
- 
--    /// Keep one identity throughout a lookup, including empty responses and compatibility reads.
-+    /// 自动换线：缓存身份被风控时所有 reader 共用同一身份全线空响应，
-+    /// 且旧逻辑只记 receivedEmpty 不淘汰身份，每次打开都继续用坏身份。
-+    /// 这里在整轮空响应/传输失败后淘汰缓存身份、重新注册新身份重试一轮；
-+    /// 只重试一次，明确拒绝（401/403/429/业务码）与模型不可用不重试，
-+    /// 避免绕过限流或无意义重复注册。仍失败走原错误提示。
-     func playbackTrack(routes: [PlaybackRoute] = DramaAPI.playbackRoutes, budget requestedBudget: TimeInterval = DramaAPI.playbackBudget,
-                        now: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-                        pause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(nanoseconds: 300_000_000) },
-@@ -682,6 +693,62 @@ actor DramaAPI {
-                        publicEpisode: (@Sendable () async throws -> VideoTrack)? = nil,
-                        read: @escaping @Sendable (PlaybackRoute, RegisteredIdentity) async throws -> PlaybackRead,
-                        use: @Sendable ([String: Any]) async throws -> VideoTrack) async throws -> VideoTrack {
-+        do {
-+            return try await playbackTrackAttempt(routes: routes, budget: requestedBudget, now: now, pause: pause,
-+                identity: newIdentity, singleTab: singleTab, singleV5: singleV5, preload: preload, tabV5: tabV5,
-+                mobile: mobile, legacyMulti: legacyMulti, single: single, publicEpisode: publicEpisode,
-+                read: read, use: use)
-+        } catch {
-+            try Self.checkPlaybackStop(error)
-+            guard PlaybackLineSettings.autoSwitch, lastAttemptUsedCachedIdentity,
-+                  lastAttemptReceivedEmpty || lastAttemptTransportFailed else { throw error }
-+            let firstTrace = lastPlaybackTrace
-+            resetPlaybackIdentity()
-+            do {
-+                let track = try await playbackTrackAttempt(routes: routes, budget: requestedBudget, now: now, pause: pause,
-+                    identity: newIdentity, singleTab: singleTab, singleV5: singleV5, preload: preload, tabV5: tabV5,
-+                    mobile: mobile, legacyMulti: legacyMulti, single: single, publicEpisode: publicEpisode,
-+                    read: read, use: use)
-+                lastPlaybackTrace = "retry1[\(firstTrace)] \(lastPlaybackTrace)"
-+                return track
-+            } catch {
-+                lastPlaybackTrace = "retry1[\(firstTrace)] \(lastPlaybackTrace)"
-+                throw error
++
++        /// Byte offset covering `duration` seconds of playback starting at `seconds`:
++        /// the first keyframe past the target, so the whole span is buffered.
++        func warmEndOffset(at seconds: Double, duration: Double) -> Int {
++            let start = warmOffset(at: seconds)
++            guard duration.isFinite, duration > 0 else { return start }
++            let target = max(0, seconds) + duration
++            if let next = videoSyncSamples.first(where: { $0.seconds > target }) {
++                return max(start, next.offset)
 +            }
++            if let last = videoSyncSamples.last, last.seconds > 0 {
++                // Past the last keyframe (or no keyframe beyond target): scale by average bitrate.
++                let scaled = Int(Double(length) * min(1, target / max(last.seconds, target)))
++                return min(length, max(start, scaled))
++            }
++            return min(length, start + 16 * 256 * 1024)
 +        }
-+    }
-+
-+    /// 手动重置播放身份：清缓存身份，下次播放重新注册。
-+    func resetPlaybackIdentity() {
-+        successfulPlaybackIdentity = nil
-+        playbackIdentityGeneration = UUID()
-+        playbackIdentityStore?.removeAll()
-+    }
-+
-+    /// 播放线路页状态：是否有缓存身份、最近一次取流诊断串。
-+    func playbackLineStatus() -> (hasCachedIdentity: Bool, trace: String) {
-+        if !loadedPlaybackIdentity {
-+            loadedPlaybackIdentity = true
-+            successfulPlaybackIdentity = playbackIdentityStore?.load()
-+        }
-+        return (successfulPlaybackIdentity != nil, lastPlaybackTrace)
-+    }
-+
-+    /// Keep one identity throughout a lookup, including empty responses and compatibility reads.
-+    private func playbackTrackAttempt(routes: [PlaybackRoute] = DramaAPI.playbackRoutes, budget requestedBudget: TimeInterval = DramaAPI.playbackBudget,
-+                       now: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-+                       pause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(nanoseconds: 300_000_000) },
-+                       identity newIdentity: @escaping @Sendable () async throws -> RegisteredIdentity,
-+                       singleTab: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
-+                       singleV5: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
-+                       preload: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
-+                       tabV5: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
-+                       mobile: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
-+                       legacyMulti: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
-+                       single: (@Sendable (RegisteredIdentity) async throws -> PlaybackRead)? = nil,
-+                       publicEpisode: (@Sendable () async throws -> VideoTrack)? = nil,
-+                       read: @escaping @Sendable (PlaybackRoute, RegisteredIdentity) async throws -> PlaybackRead,
-+                       use: @Sendable ([String: Any]) async throws -> VideoTrack) async throws -> VideoTrack {
-         let started = now()
-         try Task.checkCancellation()
-         guard requestedBudget > 0 else { throw HGError.message("播放取流超时，请稍后重试") }
-@@ -693,6 +760,9 @@ actor DramaAPI {
-             successfulPlaybackIdentity = playbackIdentityStore?.load()
-         }
-         let identityGeneration = playbackIdentityGeneration
-+        lastAttemptUsedCachedIdentity = successfulPlaybackIdentity != nil
-+        lastAttemptReceivedEmpty = false
-+        lastAttemptTransportFailed = false
-         let identity: RegisteredIdentity
-         if let cached = successfulPlaybackIdentity { identity = cached }
-         else { identity = try await newIdentity() }
-@@ -702,6 +772,7 @@ actor DramaAPI {
-         func recordFailure(_ error: Error) {
-             if let transport = error as? URLError, [.networkConnectionLost, .cannotConnectToHost, .timedOut].contains(transport.code) {
-                 transientFailure = transport
-+                lastAttemptTransportFailed = true
-             } else {
-                 hardFailure = error
-             }
-@@ -728,6 +799,7 @@ actor DramaAPI {
-                     switch try await optionalRead({ [identity] in try await reader(identity) }) {
-                     case .empty:
-                         receivedEmpty = true
-+                        lastAttemptReceivedEmpty = true
-                         trace.append(label + "=0B")
-                         if attempt < attempts, now() - started < budget {
-                             try await optionalRead(pause)
-@@ -761,11 +833,11 @@ actor DramaAPI {
-         for route in routes {
-             guard now() - started < budget else { break }
-             try Task.checkCancellation()
--            let label = (route.post ? "P:" : "G:") + (route.host == Self.playbackHost ? "b" : "hl")
-+            let label = (route.post ? "P:" : "G:") + Self.routeLabel(route.host)
-             let model: [String: Any]
-             do {
-                 switch try await optionalRead({ [identity] in try await read(route, identity) }) {
--                case .empty: receivedEmpty = true; trace.append(label + "=0B"); continue
-+                case .empty: receivedEmpty = true; lastAttemptReceivedEmpty = true; trace.append(label + "=0B"); continue
-                 case .invalid: receivedInvalid = true; trace.append(label + "=invalid"); continue
-                 case .model(let value): model = value
-                 }
-@@ -996,6 +1068,35 @@ actor DramaAPI {
-     struct PlaybackRoute: Sendable, Equatable { let post: Bool; let host: String }
-     static let playbackRoutes = [PlaybackRoute(post: false, host: playbackHost), PlaybackRoute(post: true, host: playbackHost),
-                                  PlaybackRoute(post: true, host: playbackRetryHost)]
-+    /// 内置备用线路：均为上游代码里确证的官方接口域名——sinfonlinea 是
-+    /// 多数 reader 与目录接口的域名，sinfonlinec 在 UpstreamVideoTab.js
-+    /// 里就是播放取流域名，lf 是 GuessFeed/RelatedWorks 的接口域名。
-+    /// 排在原有路由之后轮换，不改变已验证的优先顺序。
-+    static let builtInBackupRoutes = [PlaybackRoute(post: true, host: "api5-normal-sinfonlinea.fqnovel.com"),
-+                                      PlaybackRoute(post: true, host: "api5-normal-sinfonlinec.fqnovel.com"),
-+                                      PlaybackRoute(post: true, host: "api5-normal-lf.fqnovel.com")]
-+    static var builtInPlaybackHosts: [String] {
-+        Array(Set((playbackRoutes + builtInBackupRoutes).map(\.host))).sorted()
-+    }
-+    /// 原有路由 + 内置备用 + 用户导入域名（仅取流，匿名身份，无账号凭证）。
-+    static func allPlaybackRoutes() -> [PlaybackRoute] {
-+        var routes = playbackRoutes + builtInBackupRoutes
-+        for host in PlaybackLineSettings.importedHosts {
-+            let route = PlaybackRoute(post: true, host: host)
-+            if !routes.contains(route) { routes.append(route) }
-+        }
-+        return routes
-+    }
-+    static func routeLabel(_ host: String) -> String {
-+        switch host {
-+        case playbackHost: return "b"
-+        case playbackRetryHost: return "hl"
-+        case "api5-normal-sinfonlinea.fqnovel.com": return "a"
-+        case "api5-normal-sinfonlinec.fqnovel.com": return "c"
-+        case "api5-normal-lf.fqnovel.com": return "lf"
-+        default: return host
-+        }
-+    }
- 
-     /// The identity goes into both the query and the signature, and the signature covers the exact final query.
-     private func signedPlaybackRequest(route: PlaybackRoute, episodeID: String, body: Data, identity: RegisteredIdentity) async throws -> SignedProtocolRequest {
-diff --git a/Sources/Networking/PlaybackIdentityStore.swift b/Sources/Networking/PlaybackIdentityStore.swift
-index 2230bf4..05dbb1c 100644
---- a/Sources/Networking/PlaybackIdentityStore.swift
-+++ b/Sources/Networking/PlaybackIdentityStore.swift
-@@ -78,4 +78,9 @@ struct PlaybackIdentityStore {
-               record.cdid == identity.cdid else { return }
-         try? FileManager.default.removeItem(at: file)
      }
-+
-+    /// 手动重置/自动换线时无条件清掉缓存身份文件。
-+    func removeAll() {
-+        try? FileManager.default.removeItem(at: file)
-+    }
- }
+ 
+     /// Builds a same-length clear virtual file using metadata alone, without reading mdat.
+diff --git a/Sources/Media/ProgressivePlayback.swift b/Sources/Media/ProgressivePlayback.swift
+index 1c6c699..e45da6c 100644
+--- a/Sources/Media/ProgressivePlayback.swift
++++ b/Sources/Media/ProgressivePlayback.swift
+@@ -33,8 +33,8 @@ final class ProgressivePlayback: NSObject, AVAssetResourceLoaderDelegate, @unche
+     }
+ 
+     /// Speculative reads share verified blocks with the future player without starting a decoder.
+-    func warmRecommendation(at position: Double) async throws {
+-        try await source.warmRecommendation(at: position)
++    func warmRecommendation(at position: Double, seconds: Double = 10) async throws {
++        try await source.warmRecommendation(at: position, seconds: seconds)
+     }
+ 
+     /// Called after detaching the player. Return the estimated bytes retained for a subsequent visit.
+diff --git a/Sources/Media/ProgressiveSource.swift b/Sources/Media/ProgressiveSource.swift
+index 5b704c9..0f9c4aa 100644
+--- a/Sources/Media/ProgressiveSource.swift
++++ b/Sources/Media/ProgressiveSource.swift
+@@ -93,12 +93,16 @@ actor ProgressiveSource {
+         return Metrics(length: length, networkBytes: networkBytes, availableBytes: bytes)
+     }
+ 
+-    /// Read the block containing the preceding video keyframe and its successor. Request whole
+-    /// cache blocks directly so a large sample crossing the boundary cannot expand the budget.
+-    func warmRecommendation(at position: Double) async throws {
++    /// Pre-buffer `seconds` of playback from `position` (default 10s for the next feed card),
++    /// so swiping to it plays immediately instead of sitting on the poster. Request whole
++    /// cache blocks directly; cap the span so one card cannot monopolise bandwidth.
++    func warmRecommendation(at position: Double, seconds: Double = 10) async throws {
+         guard !closed, let plan else { throw CancellationError() }
+         let first = plan.warmOffset(at: position) / ProgressiveCache.blockSize
+-        let limit = min(first + 2, (length + ProgressiveCache.blockSize - 1) / ProgressiveCache.blockSize)
++        let end = plan.warmEndOffset(at: position, duration: seconds)
++        let wanted = (end + ProgressiveCache.blockSize - 1) / ProgressiveCache.blockSize
++        let limit = min(max(first + 2, wanted), first + 32,
++                        (length + ProgressiveCache.blockSize - 1) / ProgressiveCache.blockSize)
+         for index in first..<limit {
+             try await waitUntilResumed()
+             _ = try await block(index)
 diff --git a/Sources/Networking/PlaybackLineSettings.swift b/Sources/Networking/PlaybackLineSettings.swift
 new file mode 100644
 index 0000000..b5fd05e
@@ -287,290 +148,8 @@ index 0000000..b5fd05e
 +        return (added, rejected)
 +    }
 +}
-diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
-index a963a86..74f92ad 100644
---- a/Sources/UI/DiscoveryViews.swift
-+++ b/Sources/UI/DiscoveryViews.swift
-@@ -57,7 +57,7 @@ private struct HomeExposureEffect: ViewModifier {
-     var positions: [String: CGPoint] = [:]
-     @EnvironmentObject private var model: AppModel
-     @Environment(\.scenePhase) private var scenePhase
--    @AppStorage("hasChosenTheme") private var hasChosenTheme = false
-+    @AppStorage("hasChosenTheme", store: HongguoPaths.defaults) private var hasChosenTheme = false
-     @ObservedObject private var account = AccountService.shared
- 
-     private struct Target: Equatable {
-@@ -67,7 +67,7 @@ private struct HomeExposureEffect: ViewModifier {
-     }
- 
-     private var target: Target? {
--        guard let pager, !ids.isEmpty, scenePhase == .active, hasChosenTheme,
-+        guard let pager, !ids.isEmpty, UIApplication.shared.applicationState == .active, hasChosenTheme,
-               model.tabSelection.index == 0, model.playback == nil,
-               model.openingDramaID == nil, model.openError == nil,
-               account.guessOwner == pager.owner, account.guessHistoryKey == pager.historyKey else { return nil }
-diff --git a/Sources/UI/MyView.swift b/Sources/UI/MyView.swift
-index b2e729e..a59ac73 100644
---- a/Sources/UI/MyView.swift
-+++ b/Sources/UI/MyView.swift
-@@ -6,7 +6,6 @@ struct MyView: View {
-     @EnvironmentObject private var library: LibraryStore
-     @ObservedObject private var account = AccountService.shared
-     @ObservedObject private var localReservations = LocalReservations.shared
--    @ObservedObject private var updates = UpdateService.shared
- 
-     private var visibleHistory: [LibraryEntry] {
-         library.visibleHistory(owner: account.historyOwner, cloud: account.history)
-@@ -268,72 +267,11 @@ struct MyView: View {
-                 }
-             }
-             .accessibilityIdentifier("my.settingsRow")
--
--            Divider().padding(.leading, 62)
--
--            NavigationLink {
--                AboutView()
--            } label: {
--                menuRow(
--                    title: "关于软件",
--                    subtitle: aboutSubtitle,
--                    symbol: "info.circle",
--                    showDot: updates.hasPendingUpdate
--                ) {
--                    aboutTrailingBadge
--                }
--            }
--            .accessibilityIdentifier("my.about")
-         }
-         .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
-         .buttonStyle(.plain)
-     }
- 
--    private var aboutSubtitle: String {
--        if updates.phase == .downloading {
--            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
--            return "正在下载更新包 \(pct)%"
--        }
--        if updates.phase == .ready, let manifest = updates.manifest {
--            return "v\(manifest.version) 已校验就绪 · 点此导出"
--        }
--        if updates.hasPendingUpdate, let manifest = updates.manifest {
--            return "发现新版本 v\(manifest.version) · 版本与许可"
--        }
--        return "有个果 v\(appShortVersion) · 检查更新"
--    }
--
--    @ViewBuilder
--    private var aboutTrailingBadge: some View {
--        if updates.phase == .downloading {
--            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
--            Text("下载 \(pct)%")
--                .font(.caption2.weight(.bold))
--                .foregroundStyle(model.appearance.accent)
--                .padding(.horizontal, 9)
--                .padding(.vertical, 4)
--                .background(model.appearance.soft, in: Capsule())
--        } else if updates.phase == .ready {
--            Text("待导出")
--                .font(.caption2.weight(.bold))
--                .foregroundStyle(.green)
--                .padding(.horizontal, 9)
--                .padding(.vertical, 4)
--                .background(Color.green.opacity(0.14), in: Capsule())
--        } else if updates.hasPendingUpdate, let manifest = updates.manifest {
--            Text("新版 \(manifest.version)")
--                .font(.caption2.weight(.bold))
--                .foregroundStyle(model.appearance.accent)
--                .padding(.horizontal, 9)
--                .padding(.vertical, 4)
--                .background(model.appearance.soft, in: Capsule())
--        } else {
--            Text("v\(appShortVersion)")
--                .font(.caption)
--                .foregroundStyle(model.appearance.muted)
--        }
--    }
--
-     private func menuRow<Trailing: View>(
-         title: String,
-         subtitle: String,
-@@ -475,174 +413,3 @@ private struct ContinueWatchingSurface: View {
-         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-     }
- }
--
--/// 关于软件：品牌版本卡 + 检查更新与全能签源 / 启动查新 / 更新线路 + 开源许可。
--struct AboutView: View {
--    @EnvironmentObject private var model: AppModel
--    @ObservedObject private var updates = UpdateService.shared
--
--    private var updateSubtitle: String {
--        switch updates.phase {
--        case .checking:
--            return "正在检查新版本…"
--        case .downloading:
--            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
--            return "正在下载并校验更新包 \(pct)%"
--        case .ready:
--            if let manifest = updates.manifest {
--                return "v\(manifest.version) 已校验就绪，点此导出到全能签"
--            }
--            return "安装包已校验就绪，点此导出"
--        case .available:
--            if let manifest = updates.manifest {
--                return "发现新版 v\(manifest.version)，点此查看与下载"
--            }
--            return "发现新版本"
--        case .current:
--            return "当前已是最新版本"
--        case .unsupported, .failed:
--            return updates.message
--        case .idle:
--            return "检查新版本与全能签软件源"
--        }
--    }
--
--    var body: some View {
--        Form {
--            Section {
--                HStack(spacing: 16) {
--                    Image("BrandLogo", bundle: HongguoPaths.resourceBundle)
--                        .resizable()
--                        .scaledToFit()
--                        .frame(width: 60, height: 60)
--                        .background(Color(hex: 0xFFF9F6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
--                        .accessibilityHidden(true)
--                    VStack(alignment: .leading, spacing: 5) {
--                        Text("有个果")
--                            .font(.title3.bold())
--                        Text("iOS \(appVersionText)")
--                            .font(.subheadline)
--                            .foregroundStyle(.secondary)
--                    }
--                }
--                .padding(.vertical, 6)
--            }
--
--            Section {
--                NavigationLink {
--                    UpdateView()
--                } label: {
--                    HStack(spacing: 12) {
--                        Image(systemName: "arrow.down.app.fill")
--                            .font(.system(size: 15, weight: .semibold))
--                            .foregroundStyle(.white)
--                            .frame(width: 30, height: 30)
--                            .background(model.appearance.accent.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
--                            .accessibilityHidden(true)
--
--                        VStack(alignment: .leading, spacing: 2) {
--                            Text("检查更新与全能签源")
--                                .font(.body.weight(.medium))
--                            Text(updateSubtitle)
--                                .font(.caption)
--                                .foregroundStyle(.secondary)
--                                .lineLimit(1)
--                        }
--
--                        Spacer(minLength: 6)
--
--                        if updates.phase == .checking {
--                            ProgressView().controlSize(.small)
--                        } else if updates.phase == .downloading {
--                            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
--                            Text("\(pct)%")
--                                .font(.caption2.weight(.bold))
--                                .foregroundStyle(model.appearance.accent)
--                                .padding(.horizontal, 8)
--                                .padding(.vertical, 3)
--                                .background(model.appearance.soft, in: Capsule())
--                        } else if updates.phase == .ready {
--                            Text("导出")
--                                .font(.caption2.weight(.bold))
--                                .foregroundStyle(.white)
--                                .padding(.horizontal, 8)
--                                .padding(.vertical, 3)
--                                .background(Color.green, in: Capsule())
--                        } else if updates.hasPendingUpdate {
--                            Text("NEW")
--                                .font(.caption2.weight(.bold))
--                                .foregroundStyle(.white)
--                                .padding(.horizontal, 8)
--                                .padding(.vertical, 3)
--                                .background(model.appearance.accent, in: Capsule())
--                        }
--                    }
--                    .padding(.vertical, 2)
--                }
--                .accessibilityIdentifier("about.updates")
--
--                Toggle("启动时检查更新", isOn: $updates.checksOnLaunch)
--                    .accessibilityIdentifier("about.launchCheck")
--
--                Toggle("参与 Beta 版本更新", isOn: $updates.includeBeta)
--                    .disabled(updates.busy)
--                    .accessibilityIdentifier("about.betaUpdates")
--
--                Picker("更新线路", selection: $updates.route) {
--                    ForEach(UpdateRoute.allCases) { route in
--                        Text(route.title).tag(route)
--                    }
--                }
--                .disabled(updates.busy)
--                .accessibilityIdentifier("about.route")
--            } header: {
--                Text("版本更新")
--            } footer: {
--                Text("开启后每次启动静默检查新版本；自动线路依次尝试官方 GitHub、gh-proxy、ghfast 和 gh.monlor。")
--            }
--
--            Section {
--                Link(destination: URL(string: "https://github.com/OOIUa/hongguo-ios")!) {
--                    HStack {
--                        Text("开源项目与发布页")
--                            .foregroundStyle(model.appearance.ink)
--                        Spacer()
--                        Text("OOIUa/hongguo-ios")
--                            .font(.caption)
--                            .foregroundStyle(model.appearance.muted)
--                    }
--                }
--                Link(destination: URL(string: "https://github.com/OOIUa/hongguo-android")!) {
--                    HStack {
--                        Text("Android 原项目")
--                            .foregroundStyle(model.appearance.ink)
--                        Spacer()
--                        Text("OOIUa/hongguo-android")
--                            .font(.caption)
--                            .foregroundStyle(model.appearance.muted)
--                    }
--                }
--                LabeledContent("开源许可", value: "GPL-3.0-only")
--            } header: {
--                Text("开源与许可")
--            } footer: {
--                Text("本项目基于有个果 Android 移植，分发版本须保留开源许可与对应源码。离线剧集独立于播放缓存，卸载会移除下载，未登录时的本地记录在卸载后移除。")
--            }
--        }
--        .scrollContentBackground(.hidden)
--        .appBackground(model.appearance)
--        .tint(model.appearance.accent)
--        .navigationTitle("关于软件")
--        .navigationBarTitleDisplayMode(.inline)
--        .secondaryPage()
--    }
--}
--
--private var appShortVersion: String {
--    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
--}
--
--private var appVersionText: String {
--    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
--    return "\(appShortVersion) (\(build))"
--}
 diff --git a/Sources/UI/PlaybackSpeedControls.swift b/Sources/UI/PlaybackSpeedControls.swift
-index ff89868..f61dc1f 100644
+index d6d8596..101238c 100644
 --- a/Sources/UI/PlaybackSpeedControls.swift
 +++ b/Sources/UI/PlaybackSpeedControls.swift
 @@ -1,5 +1,6 @@
@@ -580,7 +159,7 @@ index ff89868..f61dc1f 100644
  
  enum SpeedPopupStyle: String, CaseIterable {
      case glass, ruler, side
-@@ -160,7 +161,7 @@ struct PlaybackSpeedControls: View {
+@@ -167,7 +168,7 @@ struct PlaybackSpeedControls: View {
          }
          .buttonStyle(.plain)
          .onChange(of: draft) { value in
@@ -589,7 +168,7 @@ index ff89868..f61dc1f 100644
              else { cancelPreview?() }
          }
          .onChange(of: scenePhase) { phase in if phase != .active { cancelPreview?() } }
-@@ -368,10 +369,10 @@ struct PlaybackSpeedControls: View {
+@@ -375,10 +376,10 @@ struct PlaybackSpeedControls: View {
                  state = rate(at: gesture, size: size)
              }
              .onEnded { gesture in
@@ -603,7 +182,7 @@ index ff89868..f61dc1f 100644
              })
      }
 diff --git a/Sources/UI/PlayerMoreSheet.swift b/Sources/UI/PlayerMoreSheet.swift
-index 69c014b..8ca97a2 100644
+index 5470baa..a78f205 100644
 --- a/Sources/UI/PlayerMoreSheet.swift
 +++ b/Sources/UI/PlayerMoreSheet.swift
 @@ -134,7 +134,7 @@ struct PlayerMoreSheet: View {
@@ -637,6 +216,15 @@ index 69c014b..8ca97a2 100644
              // 3x2 Control-Center Pill Grid
              LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                  actionTile(
+@@ -230,7 +245,7 @@ struct PlayerMoreSheet: View {
+ 
+                 actionTile(
+                     icon: pipActive ? "pip.exit" : "pip.enter",
+-                    title: pipActive ? "退出小窗" : "小窗播放",
++                    title: pipActive ? "小窗已开" : "小窗播放",
+                     active: pipActive,
+                     enabled: pipPossible,
+                     id: "player.more.pip"
 @@ -270,7 +285,9 @@ struct PlayerMoreSheet: View {
                      session.showNotice(model.autoNext ? "已开启自动连播下一集" : "已关闭自动连播")
                  }
@@ -701,33 +289,7 @@ index 69c014b..8ca97a2 100644
      }
  
      private var aspectModeCard: some View {
-@@ -347,23 +352,8 @@ struct PlayerMoreSheet: View {
-                     .multilineTextAlignment(.trailing)
-             }
-             HStack(spacing: 4) {
--                ForEach(PlayerAspectMode.allCases, id: \.self) { mode in
--                    let selected = model.playerAspectMode == mode
--                    Button {
--                        if !selected { model.playerAspectMode = mode }
--                    } label: {
--                        Text(mode.label)
--                            .font(.caption.weight(selected ? .semibold : .regular))
--                            .foregroundStyle(selected ? .white : .white.opacity(0.72))
--                            .lineLimit(2)
--                            .minimumScaleFactor(0.8)
--                            .frame(maxWidth: .infinity, minHeight: 32)
--                            .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
--                            .contentShape(Rectangle())
--                    }
--                    .buttonStyle(.plain)
--                    .accessibilityAddTraits(selected ? .isSelected : [])
--                    .accessibilityIdentifier("player.more.aspect.\(mode.rawValue)")
-+                ForEach(PlayerAspectMode.allCases, id: \.self) { (mode: PlayerAspectMode) in
-+                    aspectSegment(mode)
-                 }
-             }
-             .padding(4)
-@@ -375,6 +365,49 @@ struct PlayerMoreSheet: View {
+@@ -376,6 +381,28 @@ struct PlayerMoreSheet: View {
          .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
      }
  
@@ -752,32 +314,11 @@ index 69c014b..8ca97a2 100644
 +        .accessibilityIdentifier(identifier)
 +    }
 +
-+    private func aspectSegment(_ mode: PlayerAspectMode) -> some View {
-+        let selected: Bool = model.playerAspectMode == mode
-+        let weight: Font.Weight = selected ? .semibold : .regular
-+        let fg: Color = selected ? .white : .white.opacity(0.72)
-+        let identifier: String = "player.more.aspect.\(mode.rawValue)"
-+        return Button {
-+            if !selected { model.playerAspectMode = mode }
-+        } label: {
-+            Text(mode.label)
-+                .font(.caption.weight(weight))
-+                .foregroundStyle(fg)
-+                .lineLimit(2)
-+                .minimumScaleFactor(0.8)
-+                .frame(maxWidth: .infinity, minHeight: 32)
-+                .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
-+                .contentShape(Rectangle())
-+        }
-+        .buttonStyle(.plain)
-+        .accessibilityAddTraits(selected ? .isSelected : [])
-+        .accessibilityIdentifier(identifier)
-+    }
 +
      private var headerSummary: String {
          let base = "\(session.qualityLabel) · \(PlaybackSpeed.label(model.speed))"
          if sleepTimer.isActive { return "\(base) · 定时" }
-@@ -399,12 +432,12 @@ struct PlayerMoreSheet: View {
+@@ -400,12 +427,12 @@ struct PlayerMoreSheet: View {
                          .lineLimit(1)
                          .minimumScaleFactor(0.85)
                  }
@@ -793,7 +334,7 @@ index 69c014b..8ca97a2 100644
  
                  if showDot {
                      Circle()
-@@ -419,6 +452,19 @@ struct PlayerMoreSheet: View {
+@@ -420,6 +447,19 @@ struct PlayerMoreSheet: View {
          .accessibilityIdentifier(id)
      }
  
@@ -813,7 +354,7 @@ index 69c014b..8ca97a2 100644
      // MARK: - Sleep Timer Subview
  
      private var timerContent: some View {
-@@ -453,74 +499,89 @@ struct PlayerMoreSheet: View {
+@@ -454,74 +494,89 @@ struct PlayerMoreSheet: View {
                  timerRow(title: "播完本集关闭", subtitle: "当前集播放结束后自动暂停", selected: sleepTimer.mode == .endOfEpisode) {
                      sleepTimer.setEndOfEpisode()
                  }
@@ -959,7 +500,7 @@ index 69c014b..8ca97a2 100644
          }
      }
  
-@@ -625,17 +686,8 @@ struct PlayerMoreSheet: View {
+@@ -626,17 +681,8 @@ struct PlayerMoreSheet: View {
                          }
                      }
                      HStack(spacing: 8) {
@@ -979,7 +520,7 @@ index 69c014b..8ca97a2 100644
                          }
                      }
                  }
-@@ -692,6 +744,19 @@ struct PlayerMoreSheet: View {
+@@ -693,6 +739,19 @@ struct PlayerMoreSheet: View {
          }
      }
  
@@ -1000,11 +541,11 @@ index 69c014b..8ca97a2 100644
          VStack(spacing: 6) {
              Text(label).font(.caption2).foregroundStyle(.white.opacity(0.5))
 diff --git a/Sources/UI/PlayerView.swift b/Sources/UI/PlayerView.swift
-index a9e75a2..eb963d5 100644
+index ba2b256..20f9148 100644
 --- a/Sources/UI/PlayerView.swift
 +++ b/Sources/UI/PlayerView.swift
-@@ -59,11 +59,13 @@ struct PlayerScreen: View {
-     private var playerPanelOpen: Bool { episodesVisible || speedsVisible || danmakuVisible || commentsVisible || detailVisible || moreVisible }
+@@ -61,11 +61,13 @@ struct PlayerScreen: View {
+     private var playerPanelOpen: Bool { sheet != nil || drawer != nil || speedsVisible || commentsVisible }
      private var usingLevelControl: Bool { openLevel != nil || touchingLevel != nil }
      private var showLevelControls: Bool {
 -        landscape && scenePhase == .active && !chromeHidden && !playerPanelOpen && !surface.pipActive && !surface.pipStarting
@@ -1019,16 +560,16 @@ index a9e75a2..eb963d5 100644
      }
      private var loadingPhase: PlayerLoadingPhase { PlayerLoadingPhase(ticket: session.playID, rendered: session.rendered) }
      private var showsLoading: Bool { (!session.switchedEpisode && !session.seamlessTransition) || loadingAllowedFor == loadingPhase }
-@@ -132,7 +134,7 @@ struct PlayerScreen: View {
-             .sheet(isPresented: $moreVisible) { moreSheet }
-             .sheet(isPresented: $detailVisible, onDismiss: detailClosed) { detailSheet }
+@@ -136,7 +138,7 @@ struct PlayerScreen: View {
+             .persistentSystemOverlays(landscape && chromeHidden ? .hidden : .automatic)
+             .sheet(item: $sheet, onDismiss: menuClosed, content: menuContent)
              .task {
 -                session.setSceneActive(scenePhase == .active)
 +                session.setSceneActive(UIApplication.shared.applicationState == .active)
                  surface.bind(session)
-                 surface.closedInBackground = {
-                     if !model.backgroundPlayback { session.suspend() }
-@@ -627,7 +629,7 @@ struct PlayerScreen: View {
+                 session.onSlide = { target in slide(to: target) }; session.start()
+             }
+@@ -607,7 +609,7 @@ struct PlayerScreen: View {
              Color.black
              PlayerSurfaceView(surface: surface, aspectMode: effectiveAspectMode)
              if effectiveAspectMode == .fit, !landscape, !commentsVisible, !surface.pipActive, !surface.pipStarting,
@@ -1037,7 +578,16 @@ index a9e75a2..eb963d5 100644
                 session.videoSize.height > session.videoSize.width,
                 let player = session.player, let item = player.currentItem {
                  PortraitVideoBackdrop(player: player, item: item, videoSize: session.videoSize,
-@@ -696,7 +698,7 @@ struct PlayerScreen: View {
+@@ -638,7 +640,7 @@ struct PlayerScreen: View {
+             Color.black.opacity((session.rendered || session.seamlessTransition) ? 0 : 1)
+                 .animation(session.rendered ? Animation.easeOut(duration: 0.24) : nil, value: session.rendered)
+             if !session.rendered && !session.seamlessTransition && (dragging || sliding) { EpisodePlaceholder(number: session.episode.index, title: session.detail.drama.title) }
+-            if surface.pipActive {
++            if surface.pipActive && UIApplication.shared.applicationState != .active {
+                 VStack(spacing: 10) { Image(systemName: "pip").font(.system(size: 34)); Text("正在小窗播放").font(.subheadline) }.foregroundStyle(.white.opacity(0.6))
+             }
+         }
+@@ -676,7 +678,7 @@ struct PlayerScreen: View {
          guard dragging else { return }
          dragging = false
          withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { dragOffset = 0 }
@@ -1046,7 +596,7 @@ index a9e75a2..eb963d5 100644
      }
  
      /// Programmatic changes slide in portrait and switch in place in landscape, comments, and PiP.
-@@ -739,7 +741,7 @@ struct PlayerScreen: View {
+@@ -719,7 +721,7 @@ struct PlayerScreen: View {
              slideTarget = nil
              sliding = false
          }
@@ -1055,7 +605,16 @@ index a9e75a2..eb963d5 100644
              session.suspend()
          }
      }
-@@ -857,13 +859,13 @@ struct PlayerScreen: View {
+@@ -804,7 +806,7 @@ struct PlayerScreen: View {
+             }
+             landscapeQuality
+             if surface.pipPossible {
+-                Button { if surface.pipActive { surface.stopPictureInPicture() } else { surface.startPictureInPicture() } } label: { Image(systemName: surface.pipActive ? "pip.exit" : "pip.enter").font(.title3).frame(width: 40, height: 44) }.accessibilityLabel(surface.pipActive ? "退出小窗" : "小窗播放").accessibilityIdentifier("player.pip")
++                Button { toggleAutomaticPiP() } label: { Image(systemName: model.automaticPictureInPicture ? "pip.exit" : "pip.enter").font(.title3).frame(width: 40, height: 44) }.accessibilityLabel(model.automaticPictureInPicture ? "关闭小窗播放" : "开启小窗播放").accessibilityIdentifier("player.pip")
+             }
+             Button {
+                 moreSubview = .main
+@@ -835,13 +837,13 @@ struct PlayerScreen: View {
                  Menu {
                      if session.downloadedDefinition != nil {
                          Section("切换到在线播放") {
@@ -1071,415 +630,42 @@ index a9e75a2..eb963d5 100644
                                  Text(PlaybackQuality.label(quality)).tag(quality)
                              }
                          }
-diff --git a/Sources/UI/SettingsView.swift b/Sources/UI/SettingsView.swift
-index de53986..47b5eb4 100644
---- a/Sources/UI/SettingsView.swift
-+++ b/Sources/UI/SettingsView.swift
-@@ -1,5 +1,6 @@
- // SPDX-License-Identifier: GPL-3.0-only
- import SwiftUI
-+import UIKit
- 
- typealias ThemeSettingsView = AppearanceSettingsView
- 
-@@ -97,6 +98,19 @@ struct SettingsView: View {
-                 }
-                 .accessibilityIdentifier("settings.playback")
- 
-+                NavigationLink {
-+                    PlaybackLineSettingsView()
-+                } label: {
-+                    SettingsHubRow(
-+                        title: "播放线路",
-+                        subtitle: "自动换线、备用线路与播放诊断",
-+                        status: PlaybackLineSettings.autoSwitch ? "自动" : "手动",
-+                        symbol: "antenna.radiowaves.left.and.right",
-+                        tint: .orange
-+                    )
-+                }
-+                .accessibilityIdentifier("settings.playbackLine")
-+
-                 NavigationLink {
-                     AccountSettingsView()
-                 } label: {
-@@ -466,7 +480,7 @@ struct PlaybackSettingsView: View {
- 
-             Section {
-                 Picker("默认播放清晰度", selection: $model.playbackQuality) {
--                    ForEach(PlaybackQuality.options, id: \.self) { quality in
-+                    ForEach(PlaybackQuality.options, id: \.self) { (quality: String) in
-                         Text(PlaybackQuality.label(quality)).tag(quality)
-                     }
-                 }
-@@ -1217,3 +1231,181 @@ private struct CacheCategoryRow: View {
-         .padding(.vertical, 2)
+@@ -1131,19 +1133,27 @@ struct PlayerScreen: View {
+         .presentationDragIndicator(.visible)
      }
- }
-+
-+/// 播放线路：自动换线、重置播放身份、备用线路导入、播放诊断。
-+/// 内置已含官方备用域名轮换，导入为可选（有人分享线路时再用）。
-+struct PlaybackLineSettingsView: View {
-+    @EnvironmentObject private var model: AppModel
-+    @State private var autoSwitch = PlaybackLineSettings.autoSwitch
-+    @State private var hasCachedIdentity: Bool?
-+    @State private var trace = ""
-+    @State private var importedHosts = PlaybackLineSettings.importedHosts
-+    @State private var confirmingReset = false
-+    @State private var confirmingClear = false
-+    @State private var feedback: String?
-+
-+    var body: some View {
-+        Form {
-+            Section {
-+                HStack {
-+                    Text("当前线路")
-+                    Spacer()
-+                    Text(currentLineText)
-+                        .foregroundStyle(.secondary)
-+                }
-+                Toggle("自动换线", isOn: $autoSwitch)
-+                    .accessibilityIdentifier("settings.playbackLine.autoSwitch")
-+                    .onChange(of: autoSwitch) { PlaybackLineSettings.autoSwitch = $0 }
-+                Button("重置播放身份", role: .destructive) { confirmingReset = true }
-+                    .accessibilityIdentifier("settings.playbackLine.resetIdentity")
-+            } header: {
-+                Text("线路状态")
-+            } footer: {
-+                Text("全部线路加载失败时，自动换线会淘汰可能被风控的缓存设备身份、换新身份重试一轮。手动重置后，下次播放会重新注册身份。")
-+            }
-+
-+            Section {
-+                NavigationLink {
-+                    PlaybackLineImportView(importedHosts: $importedHosts)
-+                } label: {
-+                    HStack {
-+                        Text("备用线路导入")
-+                        Spacer()
-+                        Text("可选").foregroundStyle(.secondary)
-+                    }
-+                }
-+                .accessibilityIdentifier("settings.playbackLine.import")
-+                if importedHosts.isEmpty {
-+                    Text("暂无导入线路，内置官方备用域名已在轮换")
-+                        .foregroundStyle(.secondary)
-+                } else {
-+                    ForEach(importedHosts, id: \.self) { host in
-+                        Text(host)
-+                    }
-+                    .onDelete { offsets in
-+                        importedHosts.remove(atOffsets: offsets)
-+                        PlaybackLineSettings.importedHosts = importedHosts
-+                    }
-+                    Button("清空导入线路", role: .destructive) { confirmingClear = true }
-+                }
-+            } header: {
-+                Text("备用线路")
-+            } footer: {
-+                Text("导入的域名只用于播放取流（匿名身份，不带账号信息），失效时按顺序轮换。一般不用导入；有人分享可用线路时再粘贴进来。")
-+            }
-+
-+            Section {
-+                if trace.isEmpty {
-+                    Text("暂无诊断记录").foregroundStyle(.secondary)
-+                } else {
-+                    Text(trace)
-+                        .font(.footnote.monospaced())
-+                        .textSelection(.enabled)
-+                    Button("复制诊断信息") {
-+                        UIPasteboard.general.string = trace
-+                        feedback = "诊断信息已复制"
-+                    }
-+                }
-+                Button("刷新") { Task { await refresh() } }
-+            } header: {
-+                Text("播放诊断")
-+            } footer: {
-+                Text("记录最近一次取流各线路的结果（如 0B 为空响应）。播放失败时把这段发给开发者可定位原因。")
-+            }
-+        }
-+        .scrollContentBackground(.hidden)
-+        .appBackground(model.appearance)
-+        .tint(model.appearance.accent)
-+        .navigationTitle("播放线路")
-+        .navigationBarTitleDisplayMode(.inline)
-+        .secondaryPage()
-+        .task { await refresh() }
-+        .confirmationDialog("重置播放身份？", isPresented: $confirmingReset, titleVisibility: .visible) {
-+            Button("重置", role: .destructive) {
-+                Task {
-+                    await DramaAPI.shared.resetPlaybackIdentity()
-+                    feedback = "播放身份已重置，下次播放重新注册"
-+                    await refresh()
-+                }
-+            }
-+            Button("取消", role: .cancel) {}
-+        } message: {
-+            Text("只清匿名播放身份，不影响账号登录与观看记录。")
-+        }
-+        .confirmationDialog("清空导入线路？", isPresented: $confirmingClear, titleVisibility: .visible) {
-+            Button("清空", role: .destructive) {
-+                importedHosts = []
-+                PlaybackLineSettings.importedHosts = []
-+                feedback = "导入线路已清空"
-+            }
-+            Button("取消", role: .cancel) {}
-+        }
-+        .alert(feedback ?? "", isPresented: Binding(get: { feedback != nil }, set: { if !$0 { feedback = nil } })) {
-+            Button("好") { feedback = nil }
-+        }
+ 
++    /// 小窗播放 is a switch, not an immediate action: enabling it does not pop the
++    /// window out now; PiP starts automatically when leaving the app and inline
++    /// playback resumes automatically on return.
++    private func toggleAutomaticPiP() {
++        model.automaticPictureInPicture.toggle()
++        if !model.automaticPictureInPicture, surface.pipActive { surface.stopPictureInPicture() }
++        session.showNotice(model.automaticPictureInPicture ? "已开启小窗播放，切换应用时自动进入" : "已关闭小窗播放")
 +    }
 +
-+    private var currentLineText: String {
-+        let identity = hasCachedIdentity.map { $0 ? "身份已缓存" : "暂无缓存身份" } ?? "读取中…"
-+        return "\(identity) · 内置 \(DramaAPI.builtInPlaybackHosts.count) 条"
-+            + (importedHosts.isEmpty ? "" : " + 导入 \(importedHosts.count) 条")
-+    }
-+
-+    private func refresh() async {
-+        let status = await DramaAPI.shared.playbackLineStatus()
-+        hasCachedIdentity = status.hasCachedIdentity
-+        trace = status.trace
-+        importedHosts = PlaybackLineSettings.importedHosts
-+    }
-+}
-+
-+/// 备用线路导入：粘贴文本，每行一个域名。
-+struct PlaybackLineImportView: View {
-+    @EnvironmentObject private var model: AppModel
-+    @Binding var importedHosts: [String]
-+    @State private var text = ""
-+    @State private var result: String?
-+
-+    var body: some View {
-+        Form {
-+            Section {
-+                TextEditor(text: $text)
-+                    .frame(minHeight: 140)
-+                    .font(.body.monospaced())
-+                    .autocorrectionDisabled()
-+                    .textInputAutocapitalization(.never)
-+                    .accessibilityIdentifier("settings.playbackLine.importText")
-+            } header: {
-+                Text("粘贴线路域名")
-+            } footer: {
-+                Text("每行一个域名，可带 https:// 前缀；只接受域名，不接受路径和端口。内置官方备用域名已在轮换，这里是可选补充。")
-+            }
-+            Section {
-+                Button("导入") {
-+                    let outcome = PlaybackLineSettings.importHosts(from: text, builtIn: DramaAPI.builtInPlaybackHosts)
-+                    importedHosts = PlaybackLineSettings.importedHosts
-+                    var message = "已导入 \(outcome.added.count) 条"
-+                    if !outcome.rejected.isEmpty {
-+                        message += "，\(outcome.rejected.count) 行格式不对已跳过：\(outcome.rejected.joined(separator: "、"))"
-+                    }
-+                    if outcome.added.isEmpty && outcome.rejected.isEmpty {
-+                        message = "没有新的线路（可能已导入或与内置重复）"
-+                    }
-+                    result = message
-+                    if !outcome.added.isEmpty { text = "" }
-+                }
-+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-+                .accessibilityIdentifier("settings.playbackLine.importButton")
-+                if let result {
-+                    Text(result).foregroundStyle(.secondary)
-+                }
-+            }
-+        }
-+        .scrollContentBackground(.hidden)
-+        .appBackground(model.appearance)
-+        .tint(model.appearance.accent)
-+        .navigationTitle("备用线路导入")
-+        .navigationBarTitleDisplayMode(.inline)
-+        .secondaryPage()
-+    }
-+}
-diff --git a/Sources/Updates/UpdateService.swift b/Sources/Updates/UpdateService.swift
-index 35599e4..f4ea391 100644
---- a/Sources/Updates/UpdateService.swift
-+++ b/Sources/Updates/UpdateService.swift
-@@ -50,7 +50,7 @@ final class UpdateService: ObservableObject {
-         return !busy && verifiedFile == nil && UpdateRules.isNewer(version: manifest.version, build: manifest.build, currentVersion: currentVersion, currentBuild: currentBuild)
-             && UpdateRules.supports(manifest.minimumOSVersion, systemVersion: systemVersion)
-     }
--    init(bundle: Bundle = .main) {
-+    init(bundle: Bundle = HongguoPaths.resourceBundle) {
-         currentVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
-         currentBuild = Int(bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") ?? 0
-         let version = ProcessInfo.processInfo.operatingSystemVersion
-@@ -65,6 +65,12 @@ final class UpdateService: ObservableObject {
-         }
-     }
-     func check() {
-+        // 插件版不走上游全能签/IPA 更新通道：更新由 Gnoix 按
-+        // manifest 的 raw update.json 检查，绝不能更新成上游原版。
-+        phase = .current
-+        message = "插件版通过 Gnoix 检查更新。"
-+        return
-+        // swiftlint:disable:next unreachable_code
-         guard !busy else { return }
-         discardFile()
-         manifest = nil; manifestIsBeta = false; usedRoute = nil; phase = .checking; message = "正在检查更新…"
-@@ -175,6 +181,8 @@ final class UpdateService: ObservableObject {
-     }
-     /// Quiet launch check: returns a newer, installable release the user has not ignored. Failures stay silent and leave the manual page idle.
-     func checkOnLaunch() async -> UpdateManifest? {
-+        // 插件版启动不查上游更新（Gnoix 负责），避免与宿主提示重复。
-+        return nil
-         guard checksOnLaunch, phase == .idle else { return nil }
-         check()
-         await operation?.value
-@@ -188,6 +196,8 @@ final class UpdateService: ObservableObject {
-     func ignore(_ manifest: UpdateManifest) { HongguoPaths.defaults.set(Self.releaseKey(manifest), forKey: "updates.ignoredRelease") }
-     private static func releaseKey(_ manifest: UpdateManifest) -> String { "\(manifest.version)+\(manifest.build)" }
-     func download() {
-+        // 插件版不下载 IPA 更新包。
-+        return
-         guard canDownload, let manifest else { return }
-         discardFile()
-         phase = .downloading; message = "正在下载并校验 IPA…"; progress = 0; receivedBytes = 0
-diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
-index 74f92ad..eb8ee94 100644
---- a/Sources/UI/DiscoveryViews.swift
-+++ b/Sources/UI/DiscoveryViews.swift
-@@ -111,7 +111,7 @@ private struct RecommendationPreloadEffect: ViewModifier {
-         return content.task(id: target) {
-             guard let target else { return }
-             // Avoid starting a lookup for every card passed during a fling.
--            try? await Task.sleep(for: .milliseconds(160))
-+            try? await Task.sleep(for: .milliseconds(0))
-             guard !Task.isCancelled, model.preloadRecommend, model.tabSelection.index == 0,
-                   account.historyOwner == target.owner, model.playbackQuality == target.quality,
-                   model.playback == nil else { return }
-@@ -508,6 +508,7 @@ private struct ImmersiveFeed: View {
-             }
-         }
-         .modifier(RecommendationPreloadEffect(candidate: nextRecommendation, recent: preview.recent))
-+        .modifier(RecommendationPreloadEffect(candidate: secondRecommendation, recent: preview.recent))
-         .modifier(HomeExposureEffect(pager: pager, ids: settledCards))
-         .task(id: nearbyIDs) { await preview.frames.warm(nearbyIDs) }
-         .onChange(of: loader.isLoading) { if !$0 { prefetch() } }
-@@ -703,7 +704,8 @@ private struct ImmersiveFeed: View {
-     }
- 
-     private func settlePreview() {
--        guard !isPaging, !dragging, let current else { return }
-+        // 下滑落到新卡立刻起播，不等滚动完全停稳，避免先卡海报。
-+        guard let current else { return }
-         onViewed(current)
-         syncPreview()
-     }
-@@ -730,12 +732,17 @@ private struct ImmersiveFeed: View {
-     private var isLast: Bool { index >= loader.dramas.count - 1 }
- 
-     private var nextRecommendation: Drama? {
--        guard visible, !isPaging, !dragging, discussion == nil,
--              preview.rendered, !preview.failed, loader.dramas.indices.contains(index + 1),
--              loader.dramas[index].id == preview.dramaID else { return nil }
-+        guard visible, discussion == nil, !preview.failed,
-+              loader.dramas.indices.contains(index + 1) else { return nil }
-         return loader.dramas[index + 1]
-     }
- 
-+    private var secondRecommendation: Drama? {
-+        guard visible, discussion == nil, !preview.failed,
-+              loader.dramas.indices.contains(index + 2) else { return nil }
-+        return loader.dramas[index + 2]
-+    }
-+
-     private var nearbyIDs: [String] {
-         guard visible, UIApplication.shared.applicationState == .active, model.playback == nil else { return [] }
-         let center = index
+     private var moreSheet: some View {
+         PlayerMoreSheet(
+             model: model,
+             session: session,
+             sleepTimer: session.sleepTimer,
+             pipPossible: surface.pipPossible,
+-            pipActive: surface.pipActive,
++            pipActive: model.automaticPictureInPicture,
+             portraitImmersive: !landscape && portraitImmersive,
+             isPortrait: !landscape,
+             subview: $moreSubview,
+             onTogglePiP: {
+-                if surface.pipActive { surface.stopPictureInPicture() }
+-                else { surface.startPictureInPicture() }
++                toggleAutomaticPiP()
+             },
+             onCleanScreen: {
+                 if landscape {
 diff --git a/Sources/UI/RecommendationPreloads.swift b/Sources/UI/RecommendationPreloads.swift
-index c06d041..ca789b3 100644
+index f7c1429..87328ff 100644
 --- a/Sources/UI/RecommendationPreloads.swift
 +++ b/Sources/UI/RecommendationPreloads.swift
-@@ -99,7 +99,7 @@ final class RecommendationPreloads {
-         if slots.count == 2 { slots.removeFirst() }
-         let slot = Slot(drama: card, owner: owner, quality: quality, resume: resume)
-         slots.append(slot)
--        slot.resolving = Task(priority: .utility) { [weak slot, weak self, weak recent] in
-+        slot.resolving = Task(priority: .userInitiated) { [weak slot, weak self, weak recent] in
-             do {
-                 let detail = try await DramaAPI.shared.detail(drama: card)
-                 try Task.checkCancellation()
-@@ -119,7 +119,7 @@ final class RecommendationPreloads {
-                 try Task.checkCancellation()
-                 let position = recent?.position(card.id, episodeID: id, owner: owner, quality: quality, resume: resume)
-                     ?? selected.position
--                slot?.warming = Task(priority: .utility) { [weak self, weak slot] in
-+                slot?.warming = Task(priority: .userInitiated) { [weak self, weak slot] in
-                     do { try await stream.warmRecommendation(at: position) }
-                     catch { if !Task.isCancelled { self?.slots.removeAll { $0 === slot } } }
-                 }
-diff --git a/Sources/Media/MP4Processor.swift b/Sources/Media/MP4Processor.swift
---- a/Sources/Media/MP4Processor.swift
-+++ b/Sources/Media/MP4Processor.swift
-@@ -111,6 +111,23 @@
-             guard seconds.isFinite, seconds > 0 else { return 0 }
-             return videoSyncSamples.last { $0.seconds <= seconds }?.offset ?? 0
-         }
-+
-+        /// Byte offset covering `duration` seconds of playback starting at `seconds`:
-+        /// the first keyframe past the target, so the whole span is buffered.
-+        func warmEndOffset(at seconds: Double, duration: Double) -> Int {
-+            let start = warmOffset(at: seconds)
-+            guard duration.isFinite, duration > 0 else { return start }
-+            let target = max(0, seconds) + duration
-+            if let next = videoSyncSamples.first(where: { $0.seconds > target }) {
-+                return max(start, next.offset)
-+            }
-+            if let last = videoSyncSamples.last, last.seconds > 0 {
-+                // Past the last keyframe (or no keyframe beyond target): scale by average bitrate.
-+                let scaled = Int(Double(length) * min(1, target / max(last.seconds, target)))
-+                return min(length, max(start, scaled))
-+            }
-+            return min(length, start + 16 * 256 * 1024)
-+        }
-     }
- 
-     /// Builds a same-length clear virtual file using metadata alone, without reading mdat.
-diff --git a/Sources/Media/ProgressiveSource.swift b/Sources/Media/ProgressiveSource.swift
---- a/Sources/Media/ProgressiveSource.swift
-+++ b/Sources/Media/ProgressiveSource.swift
-@@ -93,12 +93,16 @@
-         return Metrics(length: length, networkBytes: networkBytes, availableBytes: bytes)
-     }
- 
--    /// Read the block containing the preceding video keyframe and its successor. Request whole
--    /// cache blocks directly so a large sample crossing the boundary cannot expand the budget.
--    func warmRecommendation(at position: Double) async throws {
-+    /// Pre-buffer `seconds` of playback from `position` (default 10s for the next feed card),
-+    /// so swiping to it plays immediately instead of sitting on the poster. Request whole
-+    /// cache blocks directly; cap the span so one card cannot monopolise bandwidth.
-+    func warmRecommendation(at position: Double, seconds: Double = 10) async throws {
-         guard !closed, let plan else { throw CancellationError() }
-         let first = plan.warmOffset(at: position) / ProgressiveCache.blockSize
--        let limit = min(first + 2, (length + ProgressiveCache.blockSize - 1) / ProgressiveCache.blockSize)
-+        let end = plan.warmEndOffset(at: position, duration: seconds)
-+        let wanted = (end + ProgressiveCache.blockSize - 1) / ProgressiveCache.blockSize
-+        let limit = min(max(first + 2, wanted), first + 32,
-+                        (length + ProgressiveCache.blockSize - 1) / ProgressiveCache.blockSize)
-         for index in first..<limit {
-             try await waitUntilResumed()
-             _ = try await block(index)
-diff --git a/Sources/Media/ProgressivePlayback.swift b/Sources/Media/ProgressivePlayback.swift
---- a/Sources/Media/ProgressivePlayback.swift
-+++ b/Sources/Media/ProgressivePlayback.swift
-@@ -33,8 +33,8 @@
-     }
- 
-     /// Speculative reads share verified blocks with the future player without starting a decoder.
--    func warmRecommendation(at position: Double) async throws {
--        try await source.warmRecommendation(at: position)
-+    func warmRecommendation(at position: Double, seconds: Double = 10) async throws {
-+        try await source.warmRecommendation(at: position, seconds: seconds)
-     }
- 
-     /// Called after detaching the player. Return the estimated bytes retained for a subsequent visit.
-diff --git a/Sources/UI/RecommendationPreloads.swift b/Sources/UI/RecommendationPreloads.swift
---- a/Sources/UI/RecommendationPreloads.swift
-+++ b/Sources/UI/RecommendationPreloads.swift
-@@ -35,7 +35,7 @@
+@@ -35,7 +35,7 @@ final class FeedSource {
          if let stream {
              self.stream = nil
              let item = AVPlayerItem(asset: stream.asset)
@@ -1488,9 +674,12 @@ diff --git a/Sources/UI/RecommendationPreloads.swift b/Sources/UI/Recommendation
              return (item, stream, nil)
          }
          if let file, pinned {
-@@ -101,13 +101,31 @@
+@@ -99,12 +99,32 @@ final class RecommendationPreloads {
+         if slots.count == 2 { slots.removeFirst() }
+         let slot = Slot(drama: card, owner: owner, quality: quality, resume: resume)
          slots.append(slot)
-         slot.resolving = Task(priority: .userInitiated) { [weak slot, weak self, weak recent] in
+-        slot.resolving = Task(priority: .utility) { [weak slot, weak self, weak recent] in
++        slot.resolving = Task(priority: .userInitiated) { [weak slot, weak self, weak recent] in
              do {
 -                let detail = try await DramaAPI.shared.detail(drama: card)
 -                try Task.checkCancellation()
@@ -1521,86 +710,18 @@ diff --git a/Sources/UI/RecommendationPreloads.swift b/Sources/UI/Recommendation
 +                    id = selected.episode.id
 +                    selectedPosition = selected.position
                  }
--                slot?.detail = detail
--                let id = selected.episode.id
-                 let track = try await DramaAPI.shared.track(episodeID: id, seriesID: card.id, quality: quality)
-                 try Task.checkCancellation()
-                 if let file = try await MediaPreparer.shared.cachedPlayback(track: track, episodeID: id) {
-@@ -118,9 +136,9 @@
+                 slot?.detail = detail
+                 let id = selected.episode.id
+@@ -119,9 +139,9 @@ final class RecommendationPreloads {
                  let source = FeedSource(detail: detail, episodeID: id, stream: stream, file: nil)
                  try Task.checkCancellation()
                  let position = recent?.position(card.id, episodeID: id, owner: owner, quality: quality, resume: resume)
 -                    ?? selected.position
-+                    ?? selectedPosition
-                 slot?.warming = Task(priority: .userInitiated) { [weak self, weak slot] in
+-                slot?.warming = Task(priority: .utility) { [weak self, weak slot] in
 -                    do { try await stream.warmRecommendation(at: position) }
++                    ?? selectedPosition
++                slot?.warming = Task(priority: .userInitiated) { [weak self, weak slot] in
 +                    do { try await stream.warmRecommendation(at: position, seconds: 10) }
                      catch { if !Task.isCancelled { self?.slots.removeAll { $0 === slot } } }
                  }
                  return source
-diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
---- a/Sources/UI/DiscoveryViews.swift
-+++ b/Sources/UI/DiscoveryViews.swift
-@@ -507,8 +507,8 @@
-                 }
-             }
-         }
-+        // 只预下一条并缓冲 10 秒；第二条同时预加载会抢带宽，下一条反而攒不满。
-         .modifier(RecommendationPreloadEffect(candidate: nextRecommendation, recent: preview.recent))
--        .modifier(RecommendationPreloadEffect(candidate: secondRecommendation, recent: preview.recent))
-         .modifier(HomeExposureEffect(pager: pager, ids: settledCards))
-         .task(id: nearbyIDs) { await preview.frames.warm(nearbyIDs) }
-         .onChange(of: loader.isLoading) { if !$0 { prefetch() } }
-@@ -737,12 +737,6 @@
-         return loader.dramas[index + 1]
-     }
- 
--    private var secondRecommendation: Drama? {
--        guard visible, discussion == nil, !preview.failed,
--              loader.dramas.indices.contains(index + 2) else { return nil }
--        return loader.dramas[index + 2]
--    }
--
-     private var nearbyIDs: [String] {
-         guard visible, UIApplication.shared.applicationState == .active, model.playback == nil else { return [] }
-         let center = index
-diff --git a/Sources/UI/FeedPreview.swift b/Sources/UI/FeedPreview.swift
---- a/Sources/UI/FeedPreview.swift
-+++ b/Sources/UI/FeedPreview.swift
-@@ -186,7 +186,7 @@
-                     guard let self, self.ticket == ticket, !Task.isCancelled else { stream.close(); return }
-                     self.stream = stream
-                     item = AVPlayerItem(asset: stream.asset)
--                    item.preferredForwardBufferDuration = 3
-+                    item.preferredForwardBufferDuration = 10
-                 }
-                 guard let self, self.ticket == ticket else { return }
-                 await self.startPreview(item, episodeID: episodeID, saved: startPosition)
-diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
---- a/Sources/UI/DiscoveryViews.swift
-+++ b/Sources/UI/DiscoveryViews.swift
-@@ -1011,19 +1011,19 @@
-                     Image(decorative: still.image, scale: 1).resizable()
-                         .aspectRatio(size.width / size.height, contentMode: mode == .zoom ? .fill : .fit)
-                 } else {
--                    AsyncImage(url: URL(string: drama.coverURL)) { phase in
--                        if let image = phase.image { image.resizable().scaledToFill() }
--                        else { LinearGradient(colors: [Color(hex: 0x3A2A26), Color(hex: 0x141416)], startPoint: .top, endPoint: .bottom) }
--                    }
-+                    // 不再盖海报：下滑落到新卡只显示暗底，首帧一到直接是视频画面，
-+                    // 避免海报闪一下再切视频（用户 2026-12-25 要求彻底去除闪封面）。
-+                    LinearGradient(colors: [Color(hex: 0x3A2A26), Color(hex: 0x141416)], startPoint: .top, endPoint: .bottom)
-                 }
-             }
-         }
-         .overlay {
-             if active, let player = preview.player {
-                 let mode = FeedPicture.aspectMode(video: preview.videoSize, viewport: pictureSize, commentsOpen: commentsOpen)
-+                // 不用 rendered 控制透明度：图层未出帧时本身是黑的，首帧就绪即直接显示，
-+                // 省掉回调+界面刷新这一拍，画面不再晚海报/暗底一帧出现。
-                 PlayerLayerView(player: player, aspectMode: mode) { preview.markRendered(for: player) }
-                     .id(ObjectIdentifier(player))
--                    .opacity(preview.rendered ? 1 : 0)
-             }
-         }
-         .overlay {
