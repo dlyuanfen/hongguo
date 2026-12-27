@@ -79,6 +79,75 @@ index 5b704c9..0f9c4aa 100644
          for index in first..<limit {
              try await waitUntilResumed()
              _ = try await block(index)
+diff --git a/Sources/Networking/PlaybackLineSettings.swift b/Sources/Networking/PlaybackLineSettings.swift
+new file mode 100644
+index 0000000..b5fd05e
+--- /dev/null
++++ b/Sources/Networking/PlaybackLineSettings.swift
+@@ -0,0 +1,63 @@
++// SPDX-License-Identifier: GPL-3.0-only
++import Foundation
++
++/// 播放线路偏好：自动换线开关与用户导入的备用取流域名。
++///
++/// 导入的域名只追加进 DramaAPI 的播放取流路由轮换（匿名身份请求，
++/// 不带账号 Cookie）；目录、详情、账号请求仍走内置官方域名。
++enum PlaybackLineSettings {
++    private static let autoSwitchKey = "playbackLine.autoSwitch"
++    private static let importedHostsKey = "playbackLine.importedHosts"
++    static let maximumImportedHosts = 20
++
++    /// 全部线路空响应/失败时，淘汰缓存设备身份换新身份重试一轮。默认开。
++    static var autoSwitch: Bool {
++        get { HongguoPaths.defaults.object(forKey: autoSwitchKey) as? Bool ?? true }
++        set { HongguoPaths.defaults.set(newValue, forKey: autoSwitchKey) }
++    }
++
++    static var importedHosts: [String] {
++        get { HongguoPaths.defaults.stringArray(forKey: importedHostsKey) ?? [] }
++        set { HongguoPaths.defaults.set(Array(newValue.prefix(maximumImportedHosts)), forKey: importedHostsKey) }
++    }
++
++    /// 只接受域名/host：可带 https:// 前缀（自动剥离），不接受路径、
++    /// 端口、账号信息、IP 与内网后缀。
++    static func normalizedHost(_ raw: String) -> String? {
++        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
++        for prefix in ["https://", "http://"] where text.hasPrefix(prefix) {
++            text = String(text.dropFirst(prefix.count))
++        }
++        if text.hasSuffix(".") { text = String(text.dropLast()) }
++        guard !text.isEmpty, text.count <= 253,
++              !text.contains("/"), !text.contains("?"), !text.contains("#"),
++              !text.contains("@"), !text.contains(":"), !text.contains(" ") else { return nil }
++        let labels = text.split(separator: ".", omittingEmptySubsequences: false)
++        guard labels.count >= 2,
++              labels.allSatisfy({ label in
++                  !label.isEmpty && label.count <= 63 && !label.hasPrefix("-") && !label.hasSuffix("-")
++                      && label.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
++              }),
++              let top = labels.last, top.count >= 2, top.allSatisfy(\.isLetter),
++              !["localhost", "local", "internal", "lan", "home", "arpa"].contains(String(top)),
++              !labels.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return nil }
++        return text
++    }
++
++    /// 按行导入：校验、去重（与已导入及内置线路重复的跳过），返回新增与被拒行。
++    static func importHosts(from text: String, builtIn: [String]) -> (added: [String], rejected: [String]) {
++        var hosts = importedHosts
++        var known = Set(hosts + builtIn)
++        var added: [String] = [], rejected: [String] = []
++        for line in text.split(whereSeparator: \.isNewline) {
++            let raw = line.trimmingCharacters(in: .whitespacesAndNewlines)
++            if raw.isEmpty { continue }
++            guard let host = normalizedHost(raw) else { rejected.append(raw); continue }
++            if known.contains(host) { continue }
++            guard hosts.count < maximumImportedHosts else { rejected.append(raw); continue }
++            hosts.append(host); known.insert(host); added.append(host)
++        }
++        importedHosts = hosts
++        return (added, rejected)
++    }
++}
 diff --git a/Sources/UI/PlaybackSpeedControls.swift b/Sources/UI/PlaybackSpeedControls.swift
 index d6d8596..101238c 100644
 --- a/Sources/UI/PlaybackSpeedControls.swift
@@ -711,4 +780,3 @@ index f7c1429..c11ea30 100644
                      catch { if !Task.isCancelled { self?.slots.removeAll { $0 === slot } } }
                  }
                  return source
-
