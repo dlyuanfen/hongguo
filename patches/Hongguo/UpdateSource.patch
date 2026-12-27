@@ -79,75 +79,6 @@ index 5b704c9..0f9c4aa 100644
          for index in first..<limit {
              try await waitUntilResumed()
              _ = try await block(index)
-diff --git a/Sources/Networking/PlaybackLineSettings.swift b/Sources/Networking/PlaybackLineSettings.swift
-new file mode 100644
-index 0000000..b5fd05e
---- /dev/null
-+++ b/Sources/Networking/PlaybackLineSettings.swift
-@@ -0,0 +1,63 @@
-+// SPDX-License-Identifier: GPL-3.0-only
-+import Foundation
-+
-+/// 播放线路偏好：自动换线开关与用户导入的备用取流域名。
-+///
-+/// 导入的域名只追加进 DramaAPI 的播放取流路由轮换（匿名身份请求，
-+/// 不带账号 Cookie）；目录、详情、账号请求仍走内置官方域名。
-+enum PlaybackLineSettings {
-+    private static let autoSwitchKey = "playbackLine.autoSwitch"
-+    private static let importedHostsKey = "playbackLine.importedHosts"
-+    static let maximumImportedHosts = 20
-+
-+    /// 全部线路空响应/失败时，淘汰缓存设备身份换新身份重试一轮。默认开。
-+    static var autoSwitch: Bool {
-+        get { HongguoPaths.defaults.object(forKey: autoSwitchKey) as? Bool ?? true }
-+        set { HongguoPaths.defaults.set(newValue, forKey: autoSwitchKey) }
-+    }
-+
-+    static var importedHosts: [String] {
-+        get { HongguoPaths.defaults.stringArray(forKey: importedHostsKey) ?? [] }
-+        set { HongguoPaths.defaults.set(Array(newValue.prefix(maximumImportedHosts)), forKey: importedHostsKey) }
-+    }
-+
-+    /// 只接受域名/host：可带 https:// 前缀（自动剥离），不接受路径、
-+    /// 端口、账号信息、IP 与内网后缀。
-+    static func normalizedHost(_ raw: String) -> String? {
-+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-+        for prefix in ["https://", "http://"] where text.hasPrefix(prefix) {
-+            text = String(text.dropFirst(prefix.count))
-+        }
-+        if text.hasSuffix(".") { text = String(text.dropLast()) }
-+        guard !text.isEmpty, text.count <= 253,
-+              !text.contains("/"), !text.contains("?"), !text.contains("#"),
-+              !text.contains("@"), !text.contains(":"), !text.contains(" ") else { return nil }
-+        let labels = text.split(separator: ".", omittingEmptySubsequences: false)
-+        guard labels.count >= 2,
-+              labels.allSatisfy({ label in
-+                  !label.isEmpty && label.count <= 63 && !label.hasPrefix("-") && !label.hasSuffix("-")
-+                      && label.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
-+              }),
-+              let top = labels.last, top.count >= 2, top.allSatisfy(\.isLetter),
-+              !["localhost", "local", "internal", "lan", "home", "arpa"].contains(String(top)),
-+              !labels.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return nil }
-+        return text
-+    }
-+
-+    /// 按行导入：校验、去重（与已导入及内置线路重复的跳过），返回新增与被拒行。
-+    static func importHosts(from text: String, builtIn: [String]) -> (added: [String], rejected: [String]) {
-+        var hosts = importedHosts
-+        var known = Set(hosts + builtIn)
-+        var added: [String] = [], rejected: [String] = []
-+        for line in text.split(whereSeparator: \.isNewline) {
-+            let raw = line.trimmingCharacters(in: .whitespacesAndNewlines)
-+            if raw.isEmpty { continue }
-+            guard let host = normalizedHost(raw) else { rejected.append(raw); continue }
-+            if known.contains(host) { continue }
-+            guard hosts.count < maximumImportedHosts else { rejected.append(raw); continue }
-+            hosts.append(host); known.insert(host); added.append(host)
-+        }
-+        importedHosts = hosts
-+        return (added, rejected)
-+    }
-+}
 diff --git a/Sources/UI/PlaybackSpeedControls.swift b/Sources/UI/PlaybackSpeedControls.swift
 index d6d8596..101238c 100644
 --- a/Sources/UI/PlaybackSpeedControls.swift
@@ -182,7 +113,7 @@ index d6d8596..101238c 100644
              })
      }
 diff --git a/Sources/UI/PlayerMoreSheet.swift b/Sources/UI/PlayerMoreSheet.swift
-index 5470baa..a78f205 100644
+index 5470baa..cef8aa4 100644
 --- a/Sources/UI/PlayerMoreSheet.swift
 +++ b/Sources/UI/PlayerMoreSheet.swift
 @@ -134,7 +134,7 @@ struct PlayerMoreSheet: View {
@@ -289,10 +220,56 @@ index 5470baa..a78f205 100644
      }
  
      private var aspectModeCard: some View {
-@@ -376,6 +381,28 @@ struct PlayerMoreSheet: View {
+@@ -349,22 +354,7 @@ struct PlayerMoreSheet: View {
+             }
+             HStack(spacing: 4) {
+                 ForEach(PlayerAspectMode.allCases, id: \.self) { mode in
+-                    let selected = current == mode
+-                    Button {
+-                        if !selected { model.playerAspectModes[landscape: !isPortrait] = mode }
+-                    } label: {
+-                        Text(mode.label)
+-                            .font(.caption.weight(selected ? .semibold : .regular))
+-                            .foregroundStyle(selected ? .white : .white.opacity(0.72))
+-                            .lineLimit(2)
+-                            .minimumScaleFactor(0.8)
+-                            .frame(maxWidth: .infinity, minHeight: 32)
+-                            .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
+-                            .contentShape(Rectangle())
+-                    }
+-                    .buttonStyle(.plain)
+-                    .accessibilityAddTraits(selected ? .isSelected : [])
+-                    .accessibilityIdentifier("player.more.aspect.\(mode.rawValue)")
++                    aspectSegment(mode, selected: current == mode)
+                 }
+             }
+             .padding(4)
+@@ -376,6 +366,50 @@ struct PlayerMoreSheet: View {
          .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
      }
  
++    private func aspectSegment(_ mode: PlayerAspectMode, selected: Bool) -> some View {
++        let label: String = mode.label
++        let weight: Font.Weight = selected ? .semibold : .regular
++        let fg: Color = selected ? .white : .white.opacity(0.72)
++        let identifier: String = "player.more.aspect.\(mode.rawValue)"
++        return Button {
++            if !selected { model.playerAspectModes[landscape: !isPortrait] = mode }
++        } label: {
++            Text(label)
++                .font(.caption.weight(weight))
++                .foregroundStyle(fg)
++                .lineLimit(2)
++                .minimumScaleFactor(0.8)
++                .frame(maxWidth: .infinity, minHeight: 32)
++                .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
++                .contentShape(Rectangle())
++        }
++        .buttonStyle(.plain)
++        .accessibilityAddTraits(selected ? .isSelected : [])
++        .accessibilityIdentifier(identifier)
++    }
++
 +    private func qualitySegment(_ quality: String) -> some View {
 +        let selected: Bool = session.downloadedDefinition == nil && PlaybackQuality.normalize(model.playbackQuality) == quality
 +        let label: String = qualityShortLabel(quality)
@@ -318,7 +295,7 @@ index 5470baa..a78f205 100644
      private var headerSummary: String {
          let base = "\(session.qualityLabel) · \(PlaybackSpeed.label(model.speed))"
          if sleepTimer.isActive { return "\(base) · 定时" }
-@@ -400,12 +427,12 @@ struct PlayerMoreSheet: View {
+@@ -400,12 +434,12 @@ struct PlayerMoreSheet: View {
                          .lineLimit(1)
                          .minimumScaleFactor(0.85)
                  }
@@ -334,7 +311,7 @@ index 5470baa..a78f205 100644
  
                  if showDot {
                      Circle()
-@@ -420,6 +447,19 @@ struct PlayerMoreSheet: View {
+@@ -420,6 +454,19 @@ struct PlayerMoreSheet: View {
          .accessibilityIdentifier(id)
      }
  
@@ -354,7 +331,7 @@ index 5470baa..a78f205 100644
      // MARK: - Sleep Timer Subview
  
      private var timerContent: some View {
-@@ -454,74 +494,89 @@ struct PlayerMoreSheet: View {
+@@ -454,74 +501,89 @@ struct PlayerMoreSheet: View {
                  timerRow(title: "播完本集关闭", subtitle: "当前集播放结束后自动暂停", selected: sleepTimer.mode == .endOfEpisode) {
                      sleepTimer.setEndOfEpisode()
                  }
@@ -500,7 +477,7 @@ index 5470baa..a78f205 100644
          }
      }
  
-@@ -626,17 +681,8 @@ struct PlayerMoreSheet: View {
+@@ -626,17 +688,8 @@ struct PlayerMoreSheet: View {
                          }
                      }
                      HStack(spacing: 8) {
@@ -520,7 +497,7 @@ index 5470baa..a78f205 100644
                          }
                      }
                  }
-@@ -693,6 +739,19 @@ struct PlayerMoreSheet: View {
+@@ -693,6 +746,19 @@ struct PlayerMoreSheet: View {
          }
      }
  
@@ -662,7 +639,7 @@ index ba2b256..20f9148 100644
              onCleanScreen: {
                  if landscape {
 diff --git a/Sources/UI/RecommendationPreloads.swift b/Sources/UI/RecommendationPreloads.swift
-index f7c1429..87328ff 100644
+index f7c1429..c11ea30 100644
 --- a/Sources/UI/RecommendationPreloads.swift
 +++ b/Sources/UI/RecommendationPreloads.swift
 @@ -35,7 +35,7 @@ final class FeedSource {
@@ -674,7 +651,7 @@ index f7c1429..87328ff 100644
              return (item, stream, nil)
          }
          if let file, pinned {
-@@ -99,12 +99,32 @@ final class RecommendationPreloads {
+@@ -99,17 +99,39 @@ final class RecommendationPreloads {
          if slots.count == 2 { slots.removeFirst() }
          let slot = Slot(drama: card, owner: owner, quality: quality, resume: resume)
          slots.append(slot)
@@ -692,9 +669,11 @@ index f7c1429..87328ff 100644
 +                let detail: DramaDetail?
 +                let id: String
 +                let selectedPosition: Double
++                let isAlbumEpisode: Bool
 +                if canFast {
 +                    id = card.firstEpisodeVID
 +                    selectedPosition = resume?.position ?? 0
++                    isAlbumEpisode = false
 +                    detail = nil
 +                    Task(priority: .utility) { [weak slot] in
 +                        if let loaded = try? await DramaAPI.shared.detail(drama: card) { slot?.detail = loaded }
@@ -709,10 +688,17 @@ index f7c1429..87328ff 100644
 +                    detail = loaded
 +                    id = selected.episode.id
 +                    selectedPosition = selected.position
++                    isAlbumEpisode = selected.episode.isAlbumEpisode
                  }
                  slot?.detail = detail
-                 let id = selected.episode.id
-@@ -119,9 +139,9 @@ final class RecommendationPreloads {
+-                let id = selected.episode.id
+                 let track = try await DramaAPI.shared.track(episodeID: id, seriesID: card.id, quality: quality,
+-                                                            isAlbumEpisode: selected.episode.isAlbumEpisode)
++                                                            isAlbumEpisode: isAlbumEpisode)
+                 try Task.checkCancellation()
+                 if let file = try await MediaPreparer.shared.cachedPlayback(track: track, episodeID: id) {
+                     try Task.checkCancellation()
+@@ -119,9 +141,9 @@ final class RecommendationPreloads {
                  let source = FeedSource(detail: detail, episodeID: id, stream: stream, file: nil)
                  try Task.checkCancellation()
                  let position = recent?.position(card.id, episodeID: id, owner: owner, quality: quality, resume: resume)
