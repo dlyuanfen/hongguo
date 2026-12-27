@@ -711,3 +711,4 @@ index f7c1429..c11ea30 100644
                      catch { if !Task.isCancelled { self?.slots.removeAll { $0 === slot } } }
                  }
                  return source
+
