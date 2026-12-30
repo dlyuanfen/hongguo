@@ -562,6 +562,18 @@ index 9d49546..44d00b2 100644
      }
      let tabSelection = TabSelection()
      @Published var systemDark = UITraitCollection.current.userInterfaceStyle == .dark
+@@ -134,7 +134,9 @@ final class AppModel: ObservableObject {
+-    var currentMode: AppearanceMode { appearanceMode ?? .system }
++    /// 固定浅色（2026-12-30 牛哥要求）：与 Gnoix 内其他浅色插件一致，
++    /// 不再跟随系统或沉浸暗场把宿主窗口切成深色，来回切换不闪色。
++    var currentMode: AppearanceMode { .light }
+     private var modeDark: Bool {
+         switch currentMode { case .system: return systemDark; case .light: return false; case .dark: return true }
+     }
+-    private var feedForcesDark: Bool { feedOnScreen && theme == .immersive }
++    private var feedForcesDark: Bool { false }
+     var isDark: Bool { modeDark || feedForcesDark }
+     var appearance: ThemeColors { theme.colors(dark: isDark) }
 @@ -164,7 +164,7 @@ final class AppModel: ObservableObject {
      }
  
