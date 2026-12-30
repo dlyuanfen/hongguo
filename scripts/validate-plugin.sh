@@ -68,3 +68,5 @@ echo "HongguoJS OK: 4 JS"
 echo "Assets + Licenses OK"
 
 echo "OK: $PLUGIN"
+
+# 1.3.0 插件构建容量取消后重触发
