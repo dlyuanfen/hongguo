@@ -281,7 +281,7 @@ index a3ea05f..1ff3620 100644
  
      private func request(url: URL, body: Data?, headers: [String: String]) async throws -> [String: Any] {
 diff --git a/Sources/UI/SettingsView.swift b/Sources/UI/SettingsView.swift
-index 173491d..9a81982 100644
+index 05e7e7a..2278457 100644
 --- a/Sources/UI/SettingsView.swift
 +++ b/Sources/UI/SettingsView.swift
 @@ -1,5 +1,6 @@
@@ -320,7 +320,7 @@ index 173491d..9a81982 100644
                          Text(PlaybackQuality.label(quality)).tag(quality)
                      }
                  }
-@@ -1243,3 +1257,181 @@ private struct CacheCategoryRow: View {
+@@ -1245,3 +1259,181 @@ private struct CacheCategoryRow: View {
          .padding(.vertical, 2)
      }
  }

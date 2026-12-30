@@ -1,19 +1,19 @@
 diff --git a/Sources/Account/AccountService.swift b/Sources/Account/AccountService.swift
-index 263715e..7d4eb83 100644
+index e19df7a..7209528 100644
 --- a/Sources/Account/AccountService.swift
 +++ b/Sources/Account/AccountService.swift
-@@ -54,7 +54,7 @@ private final class AccountTransport: NSObject, URLSessionTaskDelegate {
- private enum AccountVault {
-     static let keyService = "com.ooiua.hongguo.ios.account-key"
-     static var url: URL {
--        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-+        HongguoPaths.applicationSupport
-             .appendingPathComponent("Hongguo/account-v1.enc")
-     }
-     static func save(_ snapshot: AccountSnapshot) throws {
-@@ -115,7 +115,7 @@ final class AccountService: ObservableObject {
-     @Published private(set) var favoriteBusyIDs = Set<String>()
+@@ -47,7 +47,7 @@ final class AccountService: ObservableObject {
+     static let shared = AccountService()
+     private static let keyService = "com.ooiua.hongguo.ios.account-key"
+     private static let vault = AccountSnapshotFile(
+-        url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++        url: HongguoPaths.applicationSupport
+             .appendingPathComponent("Hongguo/account-v1.enc"),
+         key: { try AccountStorageKey.key(service: keyService, create: $0) },
+         clearKey: { try AccountStorageKey.clear(service: keyService) }
+@@ -81,7 +81,7 @@ final class AccountService: ObservableObject {
      @Published private(set) var pendingProgressCount = 0
+     @Published private(set) var progressUploadError: String?
      @Published private(set) var lastSyncAt: Date?
 -    private let progressPreference = ProgressUploadPreference(defaults: .standard)
 +    private let progressPreference = ProgressUploadPreference(defaults: HongguoPaths.defaults)
@@ -21,10 +21,10 @@ index 263715e..7d4eb83 100644
      private var appActive = false
      private var networkAvailable: Bool?
 diff --git a/Sources/Account/AccountView.swift b/Sources/Account/AccountView.swift
-index 0a69348..0d80292 100644
+index bfafcc6..83d6974 100644
 --- a/Sources/Account/AccountView.swift
 +++ b/Sources/Account/AccountView.swift
-@@ -140,7 +140,7 @@ struct AccountView: View {
+@@ -153,7 +153,7 @@ struct AccountView: View {
              } else if !account.hasCredentials && !account.authenticated {
                  Section {
                      VStack(spacing: 8) {
@@ -33,7 +33,7 @@ index 0a69348..0d80292 100644
                          Text("登录红果账号").font(.title3.bold()).foregroundStyle(model.appearance.ink)
                          Text("登录后可同步收藏、观看历史、点赞与预约").font(.footnote).foregroundStyle(model.appearance.muted)
                          if account.busy { ProgressView().padding(.top, 4) }
-@@ -402,8 +402,8 @@ final class WebLoginModel: ObservableObject {
+@@ -415,8 +415,8 @@ final class WebLoginModel: ObservableObject {
      /// Persisted before each request, so cancelling, changing the number or restarting cannot send early.
      private static let retryKey = "smsRetryAt"
      private var retryAt: Date {
@@ -73,7 +73,7 @@ index 281194c..0ee693c 100644
  
      private func cancelReminders(for records: [DeviceReservation]) {
 diff --git a/Sources/App/HongguoApp.swift b/Sources/App/HongguoApp.swift
-index 4ef6d80..3b6b01d 100644
+index bac53cf..28c5c95 100644
 --- a/Sources/App/HongguoApp.swift
 +++ b/Sources/App/HongguoApp.swift
 @@ -1,38 +1,37 @@
@@ -132,7 +132,7 @@ index 4ef6d80..3b6b01d 100644
          .onChange(of: systemScheme) { _ in model.refreshSystemAppearance() }
          .onChange(of: scenePhase) { phase in
              AccountService.shared.setAppActive(phase == .active)
-@@ -58,7 +57,6 @@ struct RootView: View {
+@@ -63,7 +62,6 @@ struct RootView: View {
      @ViewBuilder private var openingOverlay: some View {
          if model.openingDramaID != nil { ZStack { Color.black.opacity(0.12).ignoresSafeArea(); ProgressView("正在获取选集…").padding(23).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19)) } }
      }
@@ -140,7 +140,7 @@ index 4ef6d80..3b6b01d 100644
      private var updatePromptDeferred: Bool { welcomeVisible || model.playback != nil || reservations.showReservations }
  
      private var themeWelcome: some View {
-@@ -70,39 +68,43 @@ struct RootView: View {
+@@ -75,39 +73,43 @@ struct RootView: View {
  
  private struct RootTabView: View {
      @EnvironmentObject private var model: AppModel
@@ -284,6 +284,32 @@ index 8708c25..1dd2c2f 100644
              .appendingPathComponent("Hongguo", isDirectory: true)
          self.owner = owner
          reload()
+diff --git a/Sources/Core/LibraryStore.swift b/Sources/Core/LibraryStore.swift
+index 564a4d2..bdabc5a 100644
+--- a/Sources/Core/LibraryStore.swift
++++ b/Sources/Core/LibraryStore.swift
+@@ -38,7 +38,7 @@ final class LibraryStore: ObservableObject {
+     }
+ 
+     init(directory: URL? = nil) {
+-        let root = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++        let root = directory ?? HongguoPaths.applicationSupport
+             .appendingPathComponent("Hongguo", isDirectory: true)
+         fileURL = root.appendingPathComponent("library-v1.json")
+         reload()
+diff --git a/Sources/Core/WatchStats.swift b/Sources/Core/WatchStats.swift
+index c93a585..fb25b58 100644
+--- a/Sources/Core/WatchStats.swift
++++ b/Sources/Core/WatchStats.swift
+@@ -93,7 +93,7 @@ final class WatchStatsStore: ObservableObject {
+     init(directory: URL? = nil, now: @escaping () -> Date = Date.init) {
+         self.now = now
+         today = watchDay(now())
+-        let root = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++        let root = directory ?? HongguoPaths.applicationSupport
+             .appendingPathComponent("Hongguo", isDirectory: true)
+         file = root.appendingPathComponent("WatchStats", isDirectory: true).appendingPathComponent("days-v1.json")
+         // A bounded first read also orders a reopened store after any outstanding writes.
 diff --git a/Sources/Core/HongguoPaths.swift b/Sources/Core/HongguoPaths.swift
 new file mode 100644
 index 0000000..47e3353
@@ -353,32 +379,6 @@ index 0000000..47e3353
 +}
 +
 +private final class HongguoBundleMarker {}
-diff --git a/Sources/Core/LibraryStore.swift b/Sources/Core/LibraryStore.swift
-index f26e7e4..cea6657 100644
---- a/Sources/Core/LibraryStore.swift
-+++ b/Sources/Core/LibraryStore.swift
-@@ -37,7 +37,7 @@ final class LibraryStore: ObservableObject {
-     }
- 
-     init(directory: URL? = nil) {
--        let root = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-+        let root = directory ?? HongguoPaths.applicationSupport
-             .appendingPathComponent("Hongguo", isDirectory: true)
-         fileURL = root.appendingPathComponent("library-v1.json")
-         reload()
-diff --git a/Sources/Core/WatchStats.swift b/Sources/Core/WatchStats.swift
-index c93a585..fb25b58 100644
---- a/Sources/Core/WatchStats.swift
-+++ b/Sources/Core/WatchStats.swift
-@@ -93,7 +93,7 @@ final class WatchStatsStore: ObservableObject {
-     init(directory: URL? = nil, now: @escaping () -> Date = Date.init) {
-         self.now = now
-         today = watchDay(now())
--        let root = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-+        let root = directory ?? HongguoPaths.applicationSupport
-             .appendingPathComponent("Hongguo", isDirectory: true)
-         file = root.appendingPathComponent("WatchStats", isDirectory: true).appendingPathComponent("days-v1.json")
-         // A bounded first read also orders a reopened store after any outstanding writes.
 diff --git a/Sources/Danmaku/DanmakuEmojiPack.swift b/Sources/Danmaku/DanmakuEmojiPack.swift
 index 3809fbb..0b8e486 100644
 --- a/Sources/Danmaku/DanmakuEmojiPack.swift
@@ -499,7 +499,7 @@ index 36a89d8..eab1266 100644
                let runtime = JSContext() else { throw HGError.message("本机播放协议资源缺失") }
          let random: @convention(block) (Int) -> String = { count in
 diff --git a/Sources/UI/AppModel.swift b/Sources/UI/AppModel.swift
-index 9d49546..44d00b2 100644
+index d40c3e0..e08da8c 100644
 --- a/Sources/UI/AppModel.swift
 +++ b/Sources/UI/AppModel.swift
 @@ -80,43 +80,43 @@ final class TabSelection: ObservableObject {
@@ -562,7 +562,10 @@ index 9d49546..44d00b2 100644
      }
      let tabSelection = TabSelection()
      @Published var systemDark = UITraitCollection.current.userInterfaceStyle == .dark
-@@ -134,7 +134,9 @@ final class AppModel: ObservableObject {
+@@ -131,11 +131,13 @@ final class AppModel: ObservableObject {
+     private var refreshID: UUID?
+     @Published private(set) var followingRefreshing = false
+     @Published private(set) var followingRefreshError: String?
 -    var currentMode: AppearanceMode { appearanceMode ?? .system }
 +    /// 固定浅色（2026-12-30 牛哥要求）：与 Gnoix 内其他浅色插件一致，
 +    /// 不再跟随系统或沉浸暗场把宿主窗口切成深色，来回切换不闪色。
@@ -574,7 +577,8 @@ index 9d49546..44d00b2 100644
 +    private var feedForcesDark: Bool { false }
      var isDark: Bool { modeDark || feedForcesDark }
      var appearance: ThemeColors { theme.colors(dark: isDark) }
-@@ -164,7 +164,7 @@ final class AppModel: ObservableObject {
+     /// Applied to the window directly: `preferredColorScheme(nil)` does not reliably return to the system after an explicit value.
+@@ -164,7 +166,7 @@ final class AppModel: ObservableObject {
      }
  
      init() {

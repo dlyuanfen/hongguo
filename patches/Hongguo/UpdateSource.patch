@@ -182,10 +182,10 @@ index d6d8596..101238c 100644
              })
      }
 diff --git a/Sources/UI/PlayerMoreSheet.swift b/Sources/UI/PlayerMoreSheet.swift
-index 5470baa..cef8aa4 100644
+index e9b64de..7f4b1e0 100644
 --- a/Sources/UI/PlayerMoreSheet.swift
 +++ b/Sources/UI/PlayerMoreSheet.swift
-@@ -134,7 +134,7 @@ struct PlayerMoreSheet: View {
+@@ -152,7 +152,7 @@ struct PlayerMoreSheet: View {
      private let accent = Color(hex: 0xF08058)
      private let accentDeep = Color(hex: 0xD4522F)
      private let sheetBG = Color(hex: 0x18181C)
@@ -194,7 +194,7 @@ index 5470baa..cef8aa4 100644
  
      private func qualityHint(_ quality: String) -> String {
          switch PlaybackQuality.normalize(quality) {
-@@ -206,6 +206,21 @@ struct PlayerMoreSheet: View {
+@@ -224,6 +224,21 @@ struct PlayerMoreSheet: View {
                  .accessibilityLabel("关闭更多设置")
              }
  
@@ -216,7 +216,7 @@ index 5470baa..cef8aa4 100644
              // 3x2 Control-Center Pill Grid
              LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                  actionTile(
-@@ -230,7 +245,7 @@ struct PlayerMoreSheet: View {
+@@ -248,7 +263,7 @@ struct PlayerMoreSheet: View {
  
                  actionTile(
                      icon: pipActive ? "pip.exit" : "pip.enter",
@@ -225,7 +225,7 @@ index 5470baa..cef8aa4 100644
                      active: pipActive,
                      enabled: pipPossible,
                      id: "player.more.pip"
-@@ -270,7 +285,9 @@ struct PlayerMoreSheet: View {
+@@ -288,7 +303,9 @@ struct PlayerMoreSheet: View {
                      session.showNotice(model.autoNext ? "已开启自动连播下一集" : "已关闭自动连播")
                  }
              }
@@ -235,7 +235,7 @@ index 5470baa..cef8aa4 100644
              HStack(spacing: 8) {
                  PlayerTransferActions(session: session)
                  AirPlayPicker()
-@@ -278,9 +295,9 @@ struct PlayerMoreSheet: View {
+@@ -296,9 +313,9 @@ struct PlayerMoreSheet: View {
                      .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
                      .accessibilityIdentifier("player.more.airPlay")
              }
@@ -247,7 +247,7 @@ index 5470baa..cef8aa4 100644
              // Quality Grouped Card
              VStack(alignment: .leading, spacing: 9) {
                  HStack {
-@@ -294,21 +311,8 @@ struct PlayerMoreSheet: View {
+@@ -312,21 +329,8 @@ struct PlayerMoreSheet: View {
                  }
                  if !session.offlineOnly {
                      HStack(spacing: 4) {
@@ -271,7 +271,7 @@ index 5470baa..cef8aa4 100644
                          }
                      }
                      .padding(4)
-@@ -319,7 +323,9 @@ struct PlayerMoreSheet: View {
+@@ -337,7 +341,9 @@ struct PlayerMoreSheet: View {
              .padding(12)
              .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
              .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
@@ -281,7 +281,7 @@ index 5470baa..cef8aa4 100644
              VStack(alignment: .leading, spacing: 8) {
                  PlaybackSpeedControls(speed: model.speed, accent: accent, identifier: "player.more.speed",
                                        preview: session.previewSpeed, cancelPreview: session.cancelSpeedPreview,
-@@ -331,7 +337,6 @@ struct PlayerMoreSheet: View {
+@@ -349,7 +355,6 @@ struct PlayerMoreSheet: View {
              .padding(12)
              .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
              .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
@@ -289,7 +289,7 @@ index 5470baa..cef8aa4 100644
      }
  
      private var aspectModeCard: some View {
-@@ -349,22 +354,7 @@ struct PlayerMoreSheet: View {
+@@ -367,22 +372,7 @@ struct PlayerMoreSheet: View {
              }
              HStack(spacing: 4) {
                  ForEach(PlayerAspectMode.allCases, id: \.self) { mode in
@@ -313,7 +313,7 @@ index 5470baa..cef8aa4 100644
                  }
              }
              .padding(4)
-@@ -376,6 +366,50 @@ struct PlayerMoreSheet: View {
+@@ -394,6 +384,50 @@ struct PlayerMoreSheet: View {
          .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
      }
  
@@ -364,7 +364,7 @@ index 5470baa..cef8aa4 100644
      private var headerSummary: String {
          let base = "\(session.qualityLabel) · \(PlaybackSpeed.label(model.speed))"
          if sleepTimer.isActive { return "\(base) · 定时" }
-@@ -400,12 +434,12 @@ struct PlayerMoreSheet: View {
+@@ -418,12 +452,12 @@ struct PlayerMoreSheet: View {
                          .lineLimit(1)
                          .minimumScaleFactor(0.85)
                  }
@@ -380,7 +380,7 @@ index 5470baa..cef8aa4 100644
  
                  if showDot {
                      Circle()
-@@ -420,6 +454,19 @@ struct PlayerMoreSheet: View {
+@@ -438,6 +472,19 @@ struct PlayerMoreSheet: View {
          .accessibilityIdentifier(id)
      }
  
@@ -400,7 +400,7 @@ index 5470baa..cef8aa4 100644
      // MARK: - Sleep Timer Subview
  
      private var timerContent: some View {
-@@ -454,74 +501,89 @@ struct PlayerMoreSheet: View {
+@@ -472,74 +519,89 @@ struct PlayerMoreSheet: View {
                  timerRow(title: "播完本集关闭", subtitle: "当前集播放结束后自动暂停", selected: sleepTimer.mode == .endOfEpisode) {
                      sleepTimer.setEndOfEpisode()
                  }
@@ -546,7 +546,7 @@ index 5470baa..cef8aa4 100644
          }
      }
  
-@@ -626,17 +688,8 @@ struct PlayerMoreSheet: View {
+@@ -644,17 +706,8 @@ struct PlayerMoreSheet: View {
                          }
                      }
                      HStack(spacing: 8) {
@@ -566,7 +566,7 @@ index 5470baa..cef8aa4 100644
                          }
                      }
                  }
-@@ -693,6 +746,19 @@ struct PlayerMoreSheet: View {
+@@ -711,6 +764,19 @@ struct PlayerMoreSheet: View {
          }
      }
  
@@ -587,10 +587,10 @@ index 5470baa..cef8aa4 100644
          VStack(spacing: 6) {
              Text(label).font(.caption2).foregroundStyle(.white.opacity(0.5))
 diff --git a/Sources/UI/PlayerView.swift b/Sources/UI/PlayerView.swift
-index ba2b256..20f9148 100644
+index 6f96a6f..09e99aa 100644
 --- a/Sources/UI/PlayerView.swift
 +++ b/Sources/UI/PlayerView.swift
-@@ -61,11 +61,13 @@ struct PlayerScreen: View {
+@@ -62,11 +62,13 @@ struct PlayerScreen: View {
      private var playerPanelOpen: Bool { sheet != nil || drawer != nil || speedsVisible || commentsVisible }
      private var usingLevelControl: Bool { openLevel != nil || touchingLevel != nil }
      private var showLevelControls: Bool {
@@ -606,7 +606,7 @@ index ba2b256..20f9148 100644
      }
      private var loadingPhase: PlayerLoadingPhase { PlayerLoadingPhase(ticket: session.playID, rendered: session.rendered) }
      private var showsLoading: Bool { (!session.switchedEpisode && !session.seamlessTransition) || loadingAllowedFor == loadingPhase }
-@@ -136,7 +138,7 @@ struct PlayerScreen: View {
+@@ -137,7 +139,7 @@ struct PlayerScreen: View {
              .persistentSystemOverlays(landscape && chromeHidden ? .hidden : .automatic)
              .sheet(item: $sheet, onDismiss: menuClosed, content: menuContent)
              .task {
@@ -615,7 +615,7 @@ index ba2b256..20f9148 100644
                  surface.bind(session)
                  session.onSlide = { target in slide(to: target) }; session.start()
              }
-@@ -607,7 +609,7 @@ struct PlayerScreen: View {
+@@ -612,7 +614,7 @@ struct PlayerScreen: View {
              Color.black
              PlayerSurfaceView(surface: surface, aspectMode: effectiveAspectMode)
              if effectiveAspectMode == .fit, !landscape, !commentsVisible, !surface.pipActive, !surface.pipStarting,
@@ -624,7 +624,7 @@ index ba2b256..20f9148 100644
                 session.videoSize.height > session.videoSize.width,
                 let player = session.player, let item = player.currentItem {
                  PortraitVideoBackdrop(player: player, item: item, videoSize: session.videoSize,
-@@ -638,7 +640,7 @@ struct PlayerScreen: View {
+@@ -643,7 +645,7 @@ struct PlayerScreen: View {
              Color.black.opacity((session.rendered || session.seamlessTransition) ? 0 : 1)
                  .animation(session.rendered ? Animation.easeOut(duration: 0.24) : nil, value: session.rendered)
              if !session.rendered && !session.seamlessTransition && (dragging || sliding) { EpisodePlaceholder(number: session.episode.index, title: session.detail.drama.title) }
@@ -633,7 +633,7 @@ index ba2b256..20f9148 100644
                  VStack(spacing: 10) { Image(systemName: "pip").font(.system(size: 34)); Text("正在小窗播放").font(.subheadline) }.foregroundStyle(.white.opacity(0.6))
              }
          }
-@@ -676,7 +678,7 @@ struct PlayerScreen: View {
+@@ -681,7 +683,7 @@ struct PlayerScreen: View {
          guard dragging else { return }
          dragging = false
          withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { dragOffset = 0 }
@@ -642,7 +642,7 @@ index ba2b256..20f9148 100644
      }
  
      /// Programmatic changes slide in portrait and switch in place in landscape, comments, and PiP.
-@@ -719,7 +721,7 @@ struct PlayerScreen: View {
+@@ -724,7 +726,7 @@ struct PlayerScreen: View {
              slideTarget = nil
              sliding = false
          }
@@ -651,32 +651,39 @@ index ba2b256..20f9148 100644
              session.suspend()
          }
      }
-@@ -804,7 +806,7 @@ struct PlayerScreen: View {
+@@ -811,7 +813,7 @@ struct PlayerScreen: View {
              }
-             landscapeQuality
+             .accessibilityIdentifier("player.episodes")
              if surface.pipPossible {
 -                Button { if surface.pipActive { surface.stopPictureInPicture() } else { surface.startPictureInPicture() } } label: { Image(systemName: surface.pipActive ? "pip.exit" : "pip.enter").font(.title3).frame(width: 40, height: 44) }.accessibilityLabel(surface.pipActive ? "退出小窗" : "小窗播放").accessibilityIdentifier("player.pip")
 +                Button { toggleAutomaticPiP() } label: { Image(systemName: model.automaticPictureInPicture ? "pip.exit" : "pip.enter").font(.title3).frame(width: 40, height: 44) }.accessibilityLabel(model.automaticPictureInPicture ? "关闭小窗播放" : "开启小窗播放").accessibilityIdentifier("player.pip")
              }
              Button {
                  moreSubview = .main
-@@ -835,13 +837,13 @@ struct PlayerScreen: View {
-                 Menu {
-                     if session.downloadedDefinition != nil {
-                         Section("切换到在线播放") {
--                            ForEach(PlaybackQuality.options, id: \.self) { quality in
+@@ -837,9 +839,19 @@ struct PlayerScreen: View {
+                     }
+                 }
+             } else {
+-                Picker("清晰度", selection: Binding(get: { model.playbackQuality }, set: { session.setQuality($0) })) {
+-                    ForEach(PlaybackQuality.options, id: \.self) { quality in
+-                        Text(PlaybackQuality.label(quality)).tag(quality)
++                Menu {
++                    if session.downloadedDefinition != nil {
++                        Section("切换到在线播放") {
 +                            ForEach(PlaybackQuality.options, id: \.self) { (quality: String) in
-                                 Button(PlaybackQuality.label(quality)) { session.setQuality(quality) }
-                             }
-                         }
-                     } else {
-                         Picker("清晰度", selection: Binding(get: { model.playbackQuality }, set: { session.setQuality($0) })) {
--                            ForEach(PlaybackQuality.options, id: \.self) { quality in
++                                Button(PlaybackQuality.label(quality)) { session.setQuality(quality) }
++                            }
++                        }
++                    } else {
++                        Picker("清晰度", selection: Binding(get: { model.playbackQuality }, set: { session.setQuality($0) })) {
 +                            ForEach(PlaybackQuality.options, id: \.self) { (quality: String) in
-                                 Text(PlaybackQuality.label(quality)).tag(quality)
-                             }
-                         }
-@@ -1131,19 +1133,27 @@ struct PlayerScreen: View {
++                                Text(PlaybackQuality.label(quality)).tag(quality)
++                            }
++                        }
+                     }
+                 }
+             }
+@@ -1169,19 +1181,27 @@ struct PlayerScreen: View {
          .presentationDragIndicator(.visible)
      }
  

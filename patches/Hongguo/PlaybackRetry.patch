@@ -1,5 +1,5 @@
 diff --git a/Sources/UI/PlayerSession.swift b/Sources/UI/PlayerSession.swift
-index cdb0bd2..1533ec6 100644
+index ea9c786..c1829ab 100644
 --- a/Sources/UI/PlayerSession.swift
 +++ b/Sources/UI/PlayerSession.swift
 @@ -180,6 +180,9 @@ final class PlayerSession: ObservableObject {
@@ -12,7 +12,7 @@ index cdb0bd2..1533ec6 100644
      private var stopped = false
      private var lastSave = Date.distantPast
      private var resumeAfterGesture = false
-@@ -803,6 +806,7 @@ final class PlayerSession: ObservableObject {
+@@ -835,6 +838,7 @@ final class PlayerSession: ObservableObject {
      }
  
      func retry() { load(index: index, startAt: finished ? 0 : position, autoPlay: true, seamless: false) }
@@ -20,7 +20,7 @@ index cdb0bd2..1533ec6 100644
      func suspend() {
          // AVQueuePlayer may advance before the observation arrives on the main actor.
          // Take ownership before discarding any pending preload.
-@@ -813,6 +817,14 @@ final class PlayerSession: ObservableObject {
+@@ -845,6 +849,14 @@ final class PlayerSession: ObservableObject {
          resumeAfterGesture = false; pause(); cancelWarm(); prefetchStarted = false
          if preparing { requestTask?.cancel(); playID = UUID(); preparing = false; seamlessTransition = false; error = "播放准备已暂停，回到前台后可重试。" }
      }
@@ -35,7 +35,7 @@ index cdb0bd2..1533ec6 100644
      func setPictureInPicture(_ active: Bool) {
          pictureInPicture = active
          refreshWatchTime()
-@@ -1136,6 +1148,7 @@ final class PlayerSession: ObservableObject {
+@@ -1168,6 +1180,7 @@ final class PlayerSession: ObservableObject {
                              await MediaPreparer.shared.unpin(cached); return
                          }
                          self.warmSource = nil
@@ -43,7 +43,7 @@ index cdb0bd2..1533ec6 100644
                          self.warmStreamTicket = nil
                          self.warmURL = cached
                          self.warmItem = item
-@@ -1155,6 +1168,7 @@ final class PlayerSession: ObservableObject {
+@@ -1187,6 +1200,7 @@ final class PlayerSession: ObservableObject {
                          stream.close(); return
                      }
                      self.warmSource = nil
@@ -51,7 +51,7 @@ index cdb0bd2..1533ec6 100644
                      self.warmStream = stream
                      self.warmDefinition = track.definition
                      if self.shouldEnqueueWarmStream() {
-@@ -1177,11 +1191,28 @@ final class PlayerSession: ObservableObject {
+@@ -1209,11 +1223,28 @@ final class PlayerSession: ObservableObject {
                      await MediaPreparer.shared.unpin(url); return
                  }
                  self.warmSource = nil
@@ -81,7 +81,7 @@ index cdb0bd2..1533ec6 100644
          }
      }
  
-@@ -1206,6 +1237,7 @@ final class PlayerSession: ObservableObject {
+@@ -1238,6 +1269,7 @@ final class PlayerSession: ObservableObject {
      }
  
      private func cancelWarm() {

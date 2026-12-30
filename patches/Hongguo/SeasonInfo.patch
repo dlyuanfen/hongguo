@@ -1,8 +1,8 @@
 diff --git a/Sources/UI/DetailView.swift b/Sources/UI/DetailView.swift
-index 3536282..34e3012 100644
+index 5f5b57a..ba098cd 100644
 --- a/Sources/UI/DetailView.swift
 +++ b/Sources/UI/DetailView.swift
-@@ -222,11 +222,14 @@ struct DetailView: View {
+@@ -277,11 +277,14 @@ struct DetailView: View {
  
                  VStack(alignment: .leading, spacing: 0) {
                      VStack(alignment: .leading, spacing: 5) {
@@ -22,7 +22,7 @@ index 3536282..34e3012 100644
                          HStack(spacing: 5) {
                              Text(episodesText)
                                  .foregroundStyle(model.appearance.muted)
-@@ -325,6 +328,7 @@ struct DetailView: View {
+@@ -380,6 +383,7 @@ struct DetailView: View {
              if let cast = detail?.cast, !cast.isEmpty { castSection(cast) }
              if loading { ProgressView("正在获取完整选集…").frame(maxWidth: .infinity).padding(30) }
              if let error { FailureView(message: error) { Task { await load() } } }
@@ -30,7 +30,7 @@ index 3536282..34e3012 100644
              if !related.isEmpty { relatedSection }
          }
      }
-@@ -420,6 +424,67 @@ struct DetailView: View {
+@@ -477,6 +481,67 @@ struct DetailView: View {
          .accessibilityIdentifier("detail.favorite")
      }
  
@@ -99,7 +99,7 @@ index 3536282..34e3012 100644
          if let current = detail?.drama, current.id == drama.id, !current.studio.isEmpty { return current.studio }
          if !drama.studio.isEmpty { return drama.studio }
 diff --git a/Sources/UI/RankView.swift b/Sources/UI/RankView.swift
-index 1c48feb..1a623c3 100644
+index fa571b0..fbbe95d 100644
 --- a/Sources/UI/RankView.swift
 +++ b/Sources/UI/RankView.swift
 @@ -195,10 +195,13 @@ private struct DramaRankList: View {
@@ -140,6 +140,31 @@ index 1c48feb..1a623c3 100644
                  let facts = [entry.heat, entry.drama.episodeCount > 0 ? "全 \(entry.drama.episodeCount) 集" : ""]
                      .filter { !$0.isEmpty }
                      .joined(separator: " · ")
+diff --git a/Sources/UI/SharedViews.swift b/Sources/UI/SharedViews.swift
+index 056b7c1..c7c5fb0 100644
+--- a/Sources/UI/SharedViews.swift
++++ b/Sources/UI/SharedViews.swift
+@@ -103,12 +103,14 @@ struct DramaPoster: View {
+                 .overlay(alignment: .bottomTrailing) {
+                     if drama.episodeCount > 0 { Text("全 \(drama.episodeCount) 集").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 4).background(.black.opacity(0.62), in: Capsule()).padding(7) }
+                 }
+-            Group {
+-                if scrollingTitle { PosterTextLine(text: drama.title) }
+-                else { Text(drama.title).lineLimit(2) }
+-            }
+-            .font(.system(size: 14, weight: .semibold)).foregroundStyle(model.appearance.ink)
+-            .frame(maxWidth: .infinity, alignment: .leading)
++            HStack(alignment: .firstTextBaseline, spacing: 4) {
++                Group {
++                    if scrollingTitle { PosterTextLine(text: drama.title) }
++                    else { Text(drama.title).lineLimit(2) }
++                }
++                .font(.system(size: 14, weight: .semibold)).foregroundStyle(model.appearance.ink)
++                SeasonCountLabel(drama: drama)
++            }.frame(maxWidth: .infinity, alignment: .leading)
+         }
+     }
+ }
 diff --git a/Sources/UI/SeasonInfo.swift b/Sources/UI/SeasonInfo.swift
 new file mode 100644
 index 0000000..60c3d48
@@ -345,16 +370,3 @@ index 0000000..60c3d48
 +        }
 +    }
 +}
-diff --git a/Sources/UI/SharedViews.swift b/Sources/UI/SharedViews.swift
-index fa0e42b..e9ccf43 100644
---- a/Sources/UI/SharedViews.swift
-+++ b/Sources/UI/SharedViews.swift
-@@ -65,7 +65,7 @@ struct DramaPoster: View {
-                 .overlay(alignment: .bottomTrailing) {
-                     if drama.episodeCount > 0 { Text("全 \(drama.episodeCount) 集").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 4).background(.black.opacity(0.62), in: Capsule()).padding(7) }
-                 }
--            Text(drama.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(model.appearance.ink).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-+            HStack(alignment: .firstTextBaseline, spacing: 4) { Text(drama.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(model.appearance.ink).lineLimit(2); SeasonCountLabel(drama: drama) }.frame(maxWidth: .infinity, alignment: .leading)
-         }
-     }
- }
