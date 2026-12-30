@@ -660,29 +660,6 @@ index 6f96a6f..09e99aa 100644
              }
              Button {
                  moreSubview = .main
-@@ -837,9 +839,19 @@ struct PlayerScreen: View {
-                     }
-                 }
-             } else {
--                Picker("清晰度", selection: Binding(get: { model.playbackQuality }, set: { session.setQuality($0) })) {
--                    ForEach(PlaybackQuality.options, id: \.self) { quality in
--                        Text(PlaybackQuality.label(quality)).tag(quality)
-+                Menu {
-+                    if session.downloadedDefinition != nil {
-+                        Section("切换到在线播放") {
-+                            ForEach(PlaybackQuality.options, id: \.self) { (quality: String) in
-+                                Button(PlaybackQuality.label(quality)) { session.setQuality(quality) }
-+                            }
-+                        }
-+                    } else {
-+                        Picker("清晰度", selection: Binding(get: { model.playbackQuality }, set: { session.setQuality($0) })) {
-+                            ForEach(PlaybackQuality.options, id: \.self) { (quality: String) in
-+                                Text(PlaybackQuality.label(quality)).tag(quality)
-+                            }
-+                        }
-                     }
-                 }
-             }
 @@ -1169,19 +1181,27 @@ struct PlayerScreen: View {
          .presentationDragIndicator(.visible)
      }
