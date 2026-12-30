@@ -1,10 +1,10 @@
 {
   "apiVersion": 1,
-  "changelog": "红果独立 IPA，与插件 1.2.8 同版本，数据与插件独立。横屏退出画幅修复、透明倍速菜单、与其他应用同时播放、默认静音、倒计时自动重试、自动续播下一季、收藏夹分组、创作者合集、评分标签与同制作方、iPad 布局。保留无底栏、继续胶囊与小房子、季数选季、全线重试与小窗解耦。",
-  "downloadURL": "https://github.com/dlyuanfen/hongguo/releases/download/v1.2.8/hongguo.ipa",
+  "changelog": "红果独立 IPA，与插件 1.2.9 同版本，数据与插件独立。界面固定为浅色模式，不再随系统切换深色。保留无底栏、继续胶囊与小房子、季数选季、全线重试与小窗解耦、横屏退出画幅修复、透明倍速菜单、与其他应用同时播放、默认静音、倒计时自动重试、自动续播下一季、收藏夹分组、创作者合集、评分标签与同制作方、iPad 布局。",
+  "downloadURL": "https://github.com/dlyuanfen/hongguo/releases/download/v1.2.9/hongguo.ipa",
   "id": "hongguo",
   "name": "红果",
-  "sha256": "a8cd7ce386317e86ae46cf5595166b15ab4792d9b2275c507a636ab16a6755bb",
-  "size": 8130757,
-  "version": "1.2.8"
+  "sha256": "6581d16b257575b8f74053849c5052be1618034745aaa0134e184d5106881bfc",
+  "size": 8123521,
+  "version": "1.2.9"
 }
