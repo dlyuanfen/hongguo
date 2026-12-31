@@ -1,6 +1,6 @@
 # 红果 Gnoix 插件
 
-红果短剧客户端，Gnoix 插件与独立 IPA 同仓发布，当前版本 **1.3.0**。
+红果短剧客户端，Gnoix 插件与独立 IPA 同仓发布，当前版本 **1.3.1**。
 
 下载 `hongguo.gnoixplugin` 导入 Gnoix 即可。更新在 Gnoix 插件管理里
 完成（manifest 的 updateURL 指向本仓库 raw `update.json`），
@@ -10,6 +10,17 @@
 `com.dlyuanfen.hongguo`，与插件同版本同 UI、小房子导航保留，
 无签名需自行签名安装；数据在 App 自己沙盒，与插件互不相通）。
 IPA 更新通道为本仓库 raw `update-ipa.json`。
+
+## 1.3.1 更新内容
+
+### 新增功能
+- **选集状态更清楚**：已看集数灰色、未看集数橙色，正在播放的集数高亮；打开选集自动定位到正在播放的那一集。
+- **追剧更新提醒**：在「追更日历」开启后，打开应用检查追更时发现新集数会通知一次。
+- **集数更新日历**：日历新增「追更日历」，追的剧按有更新未看、连载中、已追平/已完结分组一页看清，并显示更新频率。
+- **继续观看剩余集数**：继续播放、我的页与片单的继续观看位置显示还剩多少集，追平时显示已追平。
+
+### 问题修复
+- 播放失败时自动换线路重试范围扩大：取流空响应、片源暂时不可用、视频文件不完整等情况不再直接报错等待手动重试，会自动换线重试并给出提示。
 
 ## 1.3.0 更新内容
 
@@ -131,9 +142,11 @@ IPA 更新通道为本仓库 raw `update-ipa.json`。
    详情选季与下一季预约（1.2.6）
 7. `patches/Hongguo/WholeLineRetry.patch` — 目录/详情整线空响应
    恢复：官方域名轮换、匿名身份淘汰重试、诊断记录（1.2.7）
+8. `patches/Hongguo/EpisodeUX.patch` — 选集已看灰/未看橙与自动
+   定位、追剧更新提醒、追更日历、剩余集数、自动换线重试扩大（1.3.1）
 
 构建走 GitHub Actions（macOS runner，Xcode 27.2）：
-checkout 上游固定 commit → apply 七段补丁 → XcodeGen 生成工程 →
+checkout 上游固定 commit → apply 八段补丁 → XcodeGen 生成工程 →
 编 `HongguoPlugin.framework` → 打包 `hongguo.gnoixplugin`
 （`scripts/package-plugin.sh`，内含校验断言）。
 

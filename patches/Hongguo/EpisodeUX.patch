@@ -1,0 +1,381 @@
+diff -ruN '--exclude=.git' hongguo-130/merged/Sources/App/HongguoApp.swift hongguo-131/merged/Sources/App/HongguoApp.swift
+diff --git a/Sources/App/HongguoApp.swift b/Sources/App/HongguoApp.swift
+--- a/Sources/App/HongguoApp.swift
++++ b/Sources/App/HongguoApp.swift
+@@ -51,7 +51,7 @@
+             AccountService.shared.setAppActive(scenePhase == .active)
+             await AccountService.shared.restoreAtLaunch()
+         }
+-        .task(id: scenePhase) { if scenePhase == .active { await reservations.refresh() } }
++        .task(id: scenePhase) { if scenePhase == .active { await reservations.refresh(); await model.refreshFollowing() } }
+         .sheet(isPresented: Binding(get: { reservations.showReservations && !welcomeVisible && model.playback == nil },
+                                     set: { reservations.showReservations = $0 })) {
+             NavigationStack { NewDramaCalendarView(showReservations: true) }
+diff -ruN '--exclude=.git' hongguo-130/merged/Sources/Core/FollowingStore.swift hongguo-131/merged/Sources/Core/FollowingStore.swift
+diff --git a/Sources/Core/FollowingStore.swift b/Sources/Core/FollowingStore.swift
+--- a/Sources/Core/FollowingStore.swift
++++ b/Sources/Core/FollowingStore.swift
+@@ -31,6 +31,7 @@
+     var updatedAt: Date
+     var serializing: Bool?
+     var updateFrequency: String
++    var notifiedEpisodeCount: Int?
+     var newEpisodeCount: Int { max(0, drama.episodeCount - baseline) }
+ 
+     init?(_ detail: DramaDetail) {
+@@ -154,6 +155,14 @@
+         else if let entry = FollowingEntry(detail) { save([entry] + entries) }
+     }
+ 
++    func markNotified(_ ids: [String: Int]) {
++        var next = entries
++        for index in next.indices {
++            if let count = ids[next[index].id] { next[index].notifiedEpisodeCount = count }
++        }
++        save(next)
++    }
++
+     func remove(_ ids: Set<String>) {
+         save(entries.filter { !ids.contains($0.id) })
+     }
+diff -ruN '--exclude=.git' hongguo-130/merged/Sources/Core/Models.swift hongguo-131/merged/Sources/Core/Models.swift
+diff --git a/Sources/Core/Models.swift b/Sources/Core/Models.swift
+--- a/Sources/Core/Models.swift
++++ b/Sources/Core/Models.swift
+@@ -580,6 +580,17 @@
+ 
+     var seriesCompleted: Bool { completed && drama.episodeCount > 0 && episodeIndex >= drama.episodeCount }
+ 
++    /// Episodes left including the one in progress; nil when the total is unknown.
++    func remainingEpisodes(total: Int) -> Int? {
++        guard total > 0, episodeIndex > 0 else { return nil }
++        return max(0, total - episodeIndex + (completed ? 0 : 1))
++    }
++
++    var remainingLabel: String? {
++        guard let remaining = remainingEpisodes(total: drama.episodeCount) else { return nil }
++        return remaining == 0 ? "已追平" : "还剩 \(remaining) 集"
++    }
++
+     func resumeIndex(in episodes: [Episode]) -> Int? {
+         guard let index = episodes.firstIndex(where: { $0.id == episodeID })
+                 ?? episodes.firstIndex(where: { $0.index == episodeIndex }) else { return nil }
+diff -ruN '--exclude=.git' hongguo-130/merged/Sources/UI/AppModel.swift hongguo-131/merged/Sources/UI/AppModel.swift
+diff --git a/Sources/UI/AppModel.swift b/Sources/UI/AppModel.swift
+--- a/Sources/UI/AppModel.swift
++++ b/Sources/UI/AppModel.swift
+@@ -1,6 +1,7 @@
+ import SwiftUI
+ import Combine
+ import UIKit
++import UserNotifications
+ 
+ enum AppTheme: String, CaseIterable, Identifiable {
+     case warm, immersive, cards
+@@ -384,6 +385,44 @@
+         play(detail, index: index, resume: resume, recordsLocalHistory: true, useFavoriteProgress: false)
+     }
+ 
++    static let followingReminderKey = "following.updateReminders"
++    var followingRemindersEnabled: Bool { HongguoPaths.defaults.bool(forKey: Self.followingReminderKey) }
++
++    func setFollowingReminders(_ enabled: Bool) async -> Bool {
++        if enabled {
++            let granted = (try? await UNUserNotificationCenter.current()
++                .requestAuthorization(options: [.alert, .sound])) ?? false
++            guard granted else { return false }
++        }
++        HongguoPaths.defaults.set(enabled, forKey: Self.followingReminderKey)
++        objectWillChange.send()
++        if enabled { notifyFollowingUpdates() }
++        return true
++    }
++
++    /// Local notification when a followed series gains episodes; checked while the app is open.
++    func notifyFollowingUpdates() {
++        guard followingRemindersEnabled else { return }
++        let pending = following.filter {
++            $0.newEpisodeCount > 0 && $0.drama.episodeCount > ($0.notifiedEpisodeCount ?? $0.baseline)
++        }
++        guard !pending.isEmpty else { return }
++        let content = UNMutableNotificationContent()
++        content.title = "追剧更新了"
++        if pending.count == 1, let first = pending.first {
++            content.body = "《\(first.drama.title)》已更新至 \(first.drama.episodeCount) 集，新增 \(first.newEpisodeCount) 集。"
++        } else {
++            content.body = pending.prefix(3).map { "《\($0.drama.title)》新增 \($0.newEpisodeCount) 集" }
++                .joined(separator: "；") + (pending.count > 3 ? "，等 \(pending.count) 部剧" : "") + "。"
++        }
++        content.sound = .default
++        let stamp = pending.map { "\($0.id).\($0.drama.episodeCount)" }.joined(separator: "-")
++        let request = UNNotificationRequest(identifier: "following.\(stamp.hashValue)",
++                                            content: content, trigger: nil)
++        UNUserNotificationCenter.current().add(request)
++        follows.markNotified(Dictionary(uniqueKeysWithValues: pending.map { ($0.id, $0.drama.episodeCount) }))
++    }
++
+     func refreshFollowing(force: Bool = false) async {
+         syncFollowingHistory()
+         if force && follows.storageError != nil { follows.reload() }
+@@ -410,6 +449,7 @@
+         }
+         guard !Task.isCancelled, refreshID == id, owner == AccountService.shared.historyOwner else { return }
+         checkedFollowing = Date()
++        notifyFollowingUpdates()
+         if following.contains(where: { missing.contains($0.id) }) {
+             followingRefreshError = "部分剧集未能刷新，已保留上次记录。"
+         }
+diff -ruN '--exclude=.git' hongguo-130/merged/Sources/UI/DetailView.swift hongguo-131/merged/Sources/UI/DetailView.swift
+diff --git a/Sources/UI/DetailView.swift b/Sources/UI/DetailView.swift
+--- a/Sources/UI/DetailView.swift
++++ b/Sources/UI/DetailView.swift
+@@ -428,7 +428,7 @@
+                         let played = selected != index && history?.hasPlayed(episode) == true
+                         Button { selected = index; play(detail, index: index) } label: {
+                             Text("\(episode.index)").font(.subheadline.weight(selected == index ? .bold : .regular)).frame(maxWidth: .infinity).frame(height: 46)
+-                                .foregroundStyle(selected == index ? .white : (played ? model.appearance.muted : model.appearance.ink))
++                                .foregroundStyle(selected == index ? .white : (played ? model.appearance.muted : model.appearance.accent))
+                                 .background(selected == index ? model.appearance.accent : model.appearance.surface, in: RoundedRectangle(cornerRadius: 11))
+                         }.buttonStyle(.plain)
+                             .episodeMarker(episode, played: played, newAfter: baseline, color: selected == index ? .white : model.appearance.accent)
+diff -ruN '--exclude=.git' hongguo-130/merged/Sources/UI/DiscoveryViews.swift hongguo-131/merged/Sources/UI/DiscoveryViews.swift
+diff --git a/Sources/UI/DiscoveryViews.swift b/Sources/UI/DiscoveryViews.swift
+--- a/Sources/UI/DiscoveryViews.swift
++++ b/Sources/UI/DiscoveryViews.swift
+@@ -1267,7 +1267,7 @@
+                     Text(continues ? "继续播放" : "立即播放")
+                         .font(.system(size: 14, weight: .semibold))
+                     if let episodeNumber {
+-                        Text(verbatim: "· 第 \(episodeNumber) 集")
++                        Text(verbatim: "· 第 \(episodeNumber) 集" + (totalEpisodes > episodeNumber ? " · 还剩 \(totalEpisodes - episodeNumber + 1) 集" : ""))
+                             .font(.system(size: 13))
+                             .foregroundStyle(.white.opacity(0.88))
+                     } else if totalEpisodes > 0 {
+diff -ruN '--exclude=.git' hongguo-130/merged/Sources/UI/LibrarySections.swift hongguo-131/merged/Sources/UI/LibrarySections.swift
+diff --git a/Sources/UI/LibrarySections.swift b/Sources/UI/LibrarySections.swift
+--- a/Sources/UI/LibrarySections.swift
++++ b/Sources/UI/LibrarySections.swift
+@@ -192,7 +192,7 @@
+         return VStack(alignment: .leading, spacing: 5) {
+             HStack(spacing: 4) {
+                 Image(systemName: "play.fill").font(.system(size: 10))
+-                Text("第 \(episode) 集").font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
++                Text("第 \(episode) 集" + (entry.remainingEpisodes(total: total).map { $0 == 0 ? " · 已追平" : " · 还剩 \($0) 集" } ?? "")).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+             }
+             .foregroundStyle(.white)
+             GeometryReader { bar in
+diff -ruN '--exclude=.git' hongguo-130/merged/Sources/UI/MyView.swift hongguo-131/merged/Sources/UI/MyView.swift
+diff --git a/Sources/UI/MyView.swift b/Sources/UI/MyView.swift
+--- a/Sources/UI/MyView.swift
++++ b/Sources/UI/MyView.swift
+@@ -336,7 +336,7 @@
+         if entry.seriesCompleted { return "全剧已看完" }
+         if entry.episodeIndex > 0 && entry.drama.episodeCount > 0 {
+             let percent = min(100, max(1, Int((Double(entry.episodeIndex) * 100.0 / Double(entry.drama.episodeCount)).rounded(.down))))
+-            return "第 \(entry.episodeIndex) 集 · 已看 \(percent)%"
++            return "第 \(entry.episodeIndex) 集 · 已看 \(percent)%" + (entry.remainingLabel.map { " · " + $0 } ?? "")
+         }
+         return entry.progressLabel ?? "查看剧集"
+     }
+diff -ruN '--exclude=.git' hongguo-130/merged/Sources/UI/NewDramaCalendarView.swift hongguo-131/merged/Sources/UI/NewDramaCalendarView.swift
+diff --git a/Sources/UI/NewDramaCalendarView.swift b/Sources/UI/NewDramaCalendarView.swift
+--- a/Sources/UI/NewDramaCalendarView.swift
++++ b/Sources/UI/NewDramaCalendarView.swift
+@@ -5,6 +5,7 @@
+     case today = "今日上新"
+     case recent14 = "近 14 天"
+     case upcoming = "即将上线"
++    case following = "追更日历"
+     var id: String { rawValue }
+ }
+ 
+@@ -157,7 +158,9 @@
+ 
+             ScrollView {
+                 VStack(alignment: .leading, spacing: 16) {
+-                    if tab != .upcoming {
++                    if tab == .following {
++                        FollowingCalendarSection()
++                    } else if tab != .upcoming {
+                         HStack(spacing: 8) {
+                             ForEach(genres, id: \.0) { value, title in
+                                 EditorialTagChip(title: title, selected: genre == value) { genre = value }
+@@ -568,3 +571,100 @@
+         return order.map { ($0, map[$0] ?? []) }
+     }
+ }
++
++/// Followed series grouped by update state, with the official update frequency text.
++private struct FollowingCalendarSection: View {
++    @EnvironmentObject private var model: AppModel
++    @State private var reminderMessage: String?
++
++    var body: some View {
++        let entries = model.following
++        let updated = entries.filter { $0.newEpisodeCount > 0 }
++        let serializing = entries.filter { $0.newEpisodeCount == 0 && $0.serializing == true }
++        let finished = entries.filter { $0.newEpisodeCount == 0 && $0.serializing != true }
++        VStack(alignment: .leading, spacing: 16) {
++            VStack(alignment: .leading, spacing: 8) {
++                Toggle("追剧更新提醒", isOn: Binding(
++                    get: { model.followingRemindersEnabled },
++                    set: { enabled in
++                        Task {
++                            let ok = await model.setFollowingReminders(enabled)
++                            reminderMessage = ok ? nil : "请在系统设置中允许红果发送通知。"
++                        }
++                    }))
++                    .font(.subheadline.weight(.semibold))
++                    .tint(model.appearance.accent)
++                Text("打开应用时检查追更，有新集数时通知一次。")
++                    .font(.caption).foregroundStyle(model.appearance.muted)
++                if let reminderMessage {
++                    Text(reminderMessage).font(.caption).foregroundStyle(.red)
++                }
++            }
++            .padding(14)
++            .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 14))
++
++            if entries.isEmpty {
++                EmptyStateView(symbol: "calendar.badge.clock", title: "还没有追更的剧",
++                               message: "在剧集详情页点「追更」后，这里会按更新状态一页看清。")
++            }
++            group("有更新未看", updated, accent: true)
++            group("连载中", serializing, accent: false)
++            group("已追平 / 已完结", finished, accent: false)
++        }
++        .task { await model.refreshFollowing() }
++    }
++
++    @ViewBuilder private func group(_ title: String, _ entries: [FollowingEntry], accent: Bool) -> some View {
++        if !entries.isEmpty {
++            VStack(alignment: .leading, spacing: 10) {
++                HStack(spacing: 6) {
++                    Circle().fill(accent ? model.appearance.accent : model.appearance.muted)
++                        .frame(width: 7, height: 7)
++                    Text(title).font(.subheadline.bold()).foregroundStyle(model.appearance.ink)
++                    Text("\(entries.count) 部").font(.caption).foregroundStyle(model.appearance.muted)
++                }
++                ForEach(entries) { entry in
++                    NavigationLink { DetailView(drama: entry.drama) } label: {
++                        HStack(spacing: 12) {
++                            VStack(alignment: .leading, spacing: 4) {
++                                Text(entry.drama.title).font(.subheadline.weight(.semibold))
++                                    .foregroundStyle(model.appearance.ink).lineLimit(1)
++                                Text(caption(entry)).font(.caption)
++                                    .foregroundStyle(accent ? model.appearance.accent : model.appearance.muted)
++                                    .lineLimit(2)
++                            }
++                            Spacer(minLength: 0)
++                            if entry.newEpisodeCount > 0 {
++                                Text("+\(entry.newEpisodeCount) 集")
++                                    .font(.caption.weight(.bold)).foregroundStyle(.white)
++                                    .padding(.horizontal, 8).padding(.vertical, 4)
++                                    .background(model.appearance.accent, in: Capsule())
++                            }
++                            Image(systemName: "chevron.right").font(.caption)
++                                .foregroundStyle(model.appearance.muted)
++                        }
++                        .padding(14)
++                        .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 14))
++                    }
++                    .buttonStyle(.plain)
++                }
++            }
++        }
++    }
++
++    private func caption(_ entry: FollowingEntry) -> String {
++        var parts: [String] = []
++        if entry.newEpisodeCount > 0 {
++            parts.append("更新至 \(entry.drama.episodeCount) 集 · 新增 \(entry.newEpisodeCount) 集")
++        } else if entry.serializing == true {
++            parts.append("已更新至 \(entry.drama.episodeCount) 集")
++        } else {
++            parts.append("全 \(entry.drama.episodeCount) 集")
++        }
++        if !entry.updateFrequency.isEmpty { parts.append(entry.updateFrequency) }
++        let formatter = DateFormatter()
++        formatter.dateFormat = "M月d日"
++        parts.append("最近发现更新 \(formatter.string(from: entry.updatedAt))")
++        return parts.joined(separator: " · ")
++    }
++}
+diff -ruN '--exclude=.git' hongguo-130/merged/Sources/UI/PlayerSession.swift hongguo-131/merged/Sources/UI/PlayerSession.swift
+diff --git a/Sources/UI/PlayerSession.swift b/Sources/UI/PlayerSession.swift
+--- a/Sources/UI/PlayerSession.swift
++++ b/Sources/UI/PlayerSession.swift
+@@ -17,13 +17,17 @@
+         let delays = [3, 6, 12]
+         guard delays.indices.contains(attempt), let error else { return nil }
+         switch error {
+-        case MediaError.transport, MediaError.temporaryCDNFailure, MediaError.unavailable:
++        case MediaError.transport, MediaError.temporaryCDNFailure, MediaError.unavailable, MediaError.invalidMedia:
+             return delays[attempt]
+         case let url as URLError where [.timedOut, .networkConnectionLost, .notConnectedToInternet,
+                                       .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(url.code):
+             return delays[attempt]
+-        case let av as AVError where [.airPlayReceiverTemporarilyUnavailable, .decoderTemporarilyUnavailable].contains(av.code):
++        case let av as AVError where [.airPlayReceiverTemporarilyUnavailable, .decoderTemporarilyUnavailable, .mediaServicesWereReset].contains(av.code):
+             return delays[attempt]
++        case let hg as HGError:
++            let text = hg.errorDescription ?? ""
++            let transient = ["空响应", "暂未返回", "暂时无法", "稍后重试", "暂时不可用", "网络"].contains { text.contains($0) }
++            return transient ? delays[attempt] : nil
+         default:
+             return nil
+         }
+@@ -803,7 +807,7 @@
+         seamlessTransition = false
+         error = message
+         buffering = false
+-        if currentStream != nil, !pausedInPiP { scheduleRetry(for: failure) }
++        if !pausedInPiP { scheduleRetry(for: failure) }
+         if retryTask == nil { pause() }
+     }
+ 
+@@ -817,6 +821,7 @@
+         guard desiredAutoPlay, !stopped, !finished, !offlineOnly, retryTask == nil,
+               let delay = PlaybackRetry.delay(for: failure, attempt: retryAttempt) else { return }
+         let ticket = playID
++        showNotice("播放失败，正在自动换线重试")
+         player?.pause()
+         isPlaying = false
+         refreshWatchTime()
+diff -ruN '--exclude=.git' hongguo-130/merged/Sources/UI/PlayerView.swift hongguo-131/merged/Sources/UI/PlayerView.swift
+diff --git a/Sources/UI/PlayerView.swift b/Sources/UI/PlayerView.swift
+--- a/Sources/UI/PlayerView.swift
++++ b/Sources/UI/PlayerView.swift
+@@ -1322,6 +1322,7 @@
+         let unselectedBackground = inPlayer ? Color.white.opacity(0.08) : colors.surface
+         let baseline = model.followingEntry(for: detail.drama.id)?.baseline
+         let history = library.visibleHistory(owner: account.historyOwner, cloud: account.history).first { $0.id == detail.drama.id }
++        ScrollViewReader { proxy in
+         ScrollView {
+             VStack(alignment: .leading, spacing: 12) {
+                 HStack(spacing: 8) {
+@@ -1345,16 +1346,23 @@
+                         Button { select(index) } label: {
+                             Text("\(episode.index)").font(.subheadline.weight(.semibold))
+                                 .frame(maxWidth: .infinity).frame(height: 48)
+-                                .foregroundStyle(current ? Color.white : (played ? colors.muted : colors.ink))
++                                .foregroundStyle(current ? Color.white : (played ? colors.muted : colors.accent))
+                                 .background(current ? Color(hex: 0xC94426) : unselectedBackground, in: RoundedRectangle(cornerRadius: 11))
+                         }
+                         .buttonStyle(.plain)
+                         .episodeMarker(episode, played: played, newAfter: baseline, color: current ? .white : colors.accent)
++                        .id(episode.id)
+                     }
+                 }
+             }
+             .padding(20)
+         }
++        .onAppear {
++            if detail.episodes.indices.contains(selected) {
++                proxy.scrollTo(detail.episodes[selected].id, anchor: .center)
++            }
++        }
++        }
+         .background(inPlayer ? Color(hex: 0x171719) : colors.background)
+         .task(id: detail.drama.id) {
+             if !offlineOnly { await loadRelatedWorks(for: detail.drama.id, into: $related) }
