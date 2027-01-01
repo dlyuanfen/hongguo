@@ -29,7 +29,7 @@ for js in BufferRuntime PureSign PlayerSignV5 UpstreamVideoTab; do
   cp "../Hongguo/Sources/Networking/$js.js" "Resources/HongguoJS/$js.js"
 done
 
-# 新图标（3D 软陶风，牛哥选定）覆盖上游 AppIcon/BrandLogo/distribution。
+# 新图标（橙底白色播放键，牛哥选定方案3）覆盖上游 AppIcon/BrandLogo/distribution。
 # 图标以 base64 文本存仓库（快照推送不支持二进制），构建时解码。
 ICON_SRC="Resources/AppIcon"
 ICON_SET="../Hongguo/Resources/Assets.xcassets/AppIcon.appiconset"
